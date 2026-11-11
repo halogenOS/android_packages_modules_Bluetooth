@@ -654,28 +654,9 @@ final class A2dpStateMachine extends StateMachine {
         }
         mA2dpService.updateLowLatencyAudioSupport(mDevice);
         if (mA2dpOffloadEnabled) {
-            boolean update = false;
             BluetoothCodecConfig newCodecConfig = mCodecStatus.getCodecConfig();
-            if ((prevCodecConfig != null)
-                    && (prevCodecConfig.getCodecType() != newCodecConfig.getCodecType())) {
-                update = true;
-            } else if (!newCodecConfig.sameAudioFeedingParameters(prevCodecConfig)) {
-                update = true;
-            } else if ((newCodecConfig.getCodecType()
-                            == BluetoothCodecConfig.SOURCE_CODEC_TYPE_LDAC)
-                    && (prevCodecConfig != null)
-                    && (prevCodecConfig.getCodecSpecific1()
-                            != newCodecConfig.getCodecSpecific1())) {
-                update = true;
-            } else if ((newCodecConfig.getCodecType()
-                            == BluetoothCodecConfig.SOURCE_CODEC_TYPE_OPUS)
-                    && (prevCodecConfig != null)
-                    // check framesize field
-                    && (prevCodecConfig.getCodecSpecific1()
-                            != newCodecConfig.getCodecSpecific1())) {
-                update = true;
-            }
-            if (update) {
+            if (!newCodecConfig.sameAudioFeedingParameters(prevCodecConfig)
+                    || !newCodecConfig.sameCodecSpecificParameters(prevCodecConfig)) {
                 mA2dpService.codecConfigUpdated(mDevice, mCodecStatus, false);
             }
         } else {

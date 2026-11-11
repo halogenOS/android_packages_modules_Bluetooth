@@ -790,7 +790,7 @@ public final class BluetoothCodecConfig implements Parcelable {
     /**
      * Checks whether the codec specific parameters are the same.
      *
-     * <p>Currently, only AAC VBR and LDAC Playback Quality on CodecSpecific1 are compared.
+     * <p>CodecSpecific1 is compared on every codec, because it selects encoder parameters.
      *
      * @param other the codec config to compare against
      * @return {@code true} if the codec specific parameters are the same, {@code false} otherwise
@@ -798,20 +798,9 @@ public final class BluetoothCodecConfig implements Parcelable {
     @Hide
     @RequiresNoPermission
     public boolean sameCodecSpecificParameters(BluetoothCodecConfig other) {
-        if (other == null && !Objects.equals(mCodecType, other.mCodecType)) {
-            return false;
-        }
-        switch (getCodecType()) {
-            case SOURCE_CODEC_TYPE_AAC:
-            case SOURCE_CODEC_TYPE_LDAC:
-            case SOURCE_CODEC_TYPE_OPUS:
-                if (mCodecSpecific1 != other.mCodecSpecific1) {
-                    return false;
-                }
-            // fall through
-            default:
-                return true;
-        }
+        return other != null
+                && Objects.equals(mCodecType, other.mCodecType)
+                && mCodecSpecific1 == other.mCodecSpecific1;
     }
 
     /**

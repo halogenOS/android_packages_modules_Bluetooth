@@ -681,7 +681,6 @@ public class A2dpCodecConfigTest {
                 sbcCodecSpecificParameter,
                 true);
 
-        // Only LDAC will check the codec specific1 field, but not SBC
         testCodecSpecificParametersChangeHelper(
                 BluetoothCodecConfig.SOURCE_CODEC_TYPE_SBC,
                 sbcCodecSpecificParameter,
@@ -694,12 +693,13 @@ public class A2dpCodecConfigTest {
                 BluetoothCodecConfig.SOURCE_CODEC_TYPE_LDAC,
                 ldacAudioQualityABR,
                 true);
+        // SBC compares the codec specific1 field too. The field selects SBC HD.
         testCodecSpecificParametersChangeHelper(
                 BluetoothCodecConfig.SOURCE_CODEC_TYPE_SBC,
                 ldacAudioQualityHigh,
                 BluetoothCodecConfig.SOURCE_CODEC_TYPE_SBC,
                 sbcCodecSpecificParameter,
-                false);
+                true);
     }
 
     @Test
