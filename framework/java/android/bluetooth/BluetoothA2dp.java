@@ -710,6 +710,10 @@ public final class BluetoothA2dp implements BluetoothProfile {
     /**
      * Sets the codec configuration preference.
      *
+     * <p>The quality level selected by the {@link BluetoothCodecConfig#getCodecSpecific1()} of a
+     * request for the running codec is stored for the device and the codec once the Bluetooth stack
+     * accepts the request, and requested again after every codec negotiation with the device.
+     *
      * <p>This method requires the calling app to have the {@link
      * android.Manifest.permission#BLUETOOTH_CONNECT} permission. Additionally, an app must either
      * have the {@link android.Manifest.permission#BLUETOOTH_PRIVILEGED} or be associated with the

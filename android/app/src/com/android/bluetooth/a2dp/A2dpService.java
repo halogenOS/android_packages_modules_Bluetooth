@@ -656,6 +656,10 @@ public class A2dpService extends ConnectableProfile {
     /**
      * Sets the codec configuration preference.
      *
+     * <p>The quality level selected by the codec specific value 1 of a request for the running
+     * codec is stored for the device and the codec once the native stack accepts the request, and
+     * requested again after every codec negotiation with the device.
+     *
      * @param device the remote Bluetooth device. If null, use the current active A2DP Bluetooth
      *     device.
      * @param codecConfig the codec configuration preference
@@ -680,7 +684,55 @@ public class A2dpService extends ConnectableProfile {
             Log.e(TAG, "setCodecConfigPreference: Codec status is null");
             return;
         }
-        mA2dpCodecConfig.setCodecConfigPreference(device, codecStatus, codecConfig);
+        BluetoothCodecType codecType = codecConfig.getExtendedCodecType();
+        // The levels of a codec are known only while it runs, so a request that switches the codec,
+        // such as one from the developer options, stores no level.
+        if (mA2dpCodecConfig.setCodecConfigPreference(device, codecStatus, codecConfig)
+                && codecType != null) {
+            getQualityLevels(device, codecType).stream()
+                    .filter(level -> level.getCodecSpecific1() == codecConfig.getCodecSpecific1())
+                    .findFirst()
+                    .ifPresent(
+                            level ->
+                                    getStorage()
+                                            .setA2dpChosenQualityLevelId(
+                                                    device, codecType, level.getId()));
+        }
+    }
+
+    /**
+     * Requests again the quality level stored for the codec negotiated with the device. The native
+     * stack drops the requested codec specific values when a connection closes.
+     *
+     * @param device the remote Bluetooth device
+     */
+    void requestChosenQualityLevel(BluetoothDevice device) {
+        BluetoothCodecStatus codecStatus = getCodecStatus(device);
+        if (codecStatus == null) {
+            return;
+        }
+        BluetoothCodecType codecType = codecStatus.getCodecConfig().getExtendedCodecType();
+        if (codecType == null) {
+            return;
+        }
+        String chosenId = getStorage().getA2dpChosenQualityLevelId(device, codecType);
+        getQualityLevels(device, codecType).stream()
+                .filter(level -> level.getId().equals(chosenId))
+                .findFirst()
+                .ifPresent(
+                        level -> mA2dpCodecConfig.requestQualityLevel(device, codecStatus, level));
+    }
+
+    /**
+     * Gets the quality levels of the codec running on the connection to the device when it is
+     * {@code codecType}, and none for any other codec.
+     */
+    private List<CodecQualityLevel> getQualityLevels(
+            BluetoothDevice device, BluetoothCodecType codecType) {
+        synchronized (mStateMachines) {
+            A2dpStateMachine sm = mStateMachines.get(device);
+            return sm == null ? List.of() : sm.getQualityLevels(codecType);
+        }
     }
 
     /**

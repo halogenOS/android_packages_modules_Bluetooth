@@ -18,6 +18,7 @@ package com.android.bluetooth.storage
 
 import android.bluetooth.BluetoothAdapter.AUDIO_MODE_DUPLEX
 import android.bluetooth.BluetoothAdapter.AUDIO_MODE_OUTPUT_ONLY
+import android.bluetooth.BluetoothCodecType
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothDevice.BOND_BONDED
 import android.bluetooth.BluetoothDevice.BOND_NONE
@@ -513,6 +514,35 @@ constructor(
                 settingsBuilder.optionalCodecsEnabled = newStatus
             }
             logEvent(device, "a2dp optional codec enabled is $value")
+
+            deviceBuilder.setA2DpSettings(settingsBuilder.build())
+            builder.putDevices(device.address, deviceBuilder.build()).build()
+        }
+
+    fun getA2dpChosenQualityLevelId(
+        device: BluetoothDevice,
+        codecType: BluetoothCodecType,
+    ): String? =
+        currentStorage.devicesMap[device.address]
+            ?.a2DpSettings
+            ?.chosenQualityLevelIdMap
+            ?.get(codecType.codecId)
+
+    fun setA2dpChosenQualityLevelId(
+        device: BluetoothDevice,
+        codecType: BluetoothCodecType,
+        levelId: String,
+    ) =
+        dataStore.blockingUpdateData { storage ->
+            val builder = storage.toBuilder()
+            val deviceBuilder = builder.getExistingOrNewDeviceBuilder(device)
+
+            val settingsBuilder = deviceBuilder.a2DpSettings.toBuilder()
+            if (settingsBuilder.chosenQualityLevelIdMap[codecType.codecId] == levelId) {
+                return@blockingUpdateData storage
+            }
+            settingsBuilder.putChosenQualityLevelId(codecType.codecId, levelId)
+            logEvent(device, "a2dp chosen quality level of ${codecType.codecName} is $levelId")
 
             deviceBuilder.setA2DpSettings(settingsBuilder.build())
             builder.putDevices(device.address, deviceBuilder.build()).build()
