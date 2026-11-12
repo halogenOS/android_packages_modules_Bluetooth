@@ -266,7 +266,7 @@ public class A2dpStateMachineTest {
         // Set default codec status when device disconnected
         // Selected codec = SBC, selectable codec = SBC
         mStateMachine.processCodecConfigEvent(
-                new CodecStatusReport(codecStatusSbcAndSbc, List.of()));
+                new CodecStatusReport(codecStatusSbcAndSbc, List.of(), null));
         verify(mService).codecConfigUpdated(mDevice, codecStatusSbcAndSbc, false);
         verify(mService).updateLowLatencyAudioSupport(mDevice);
 
@@ -279,7 +279,7 @@ public class A2dpStateMachineTest {
         // Change codec status when device connected.
         // Selected codec = SBC, selectable codec = SBC+AAC
         mStateMachine.processCodecConfigEvent(
-                new CodecStatusReport(codecStatusSbcAndSbcAac, List.of()));
+                new CodecStatusReport(codecStatusSbcAndSbcAac, List.of(), null));
         if (!offloadEnabled) {
             verify(mService).codecConfigUpdated(mDevice, codecStatusSbcAndSbcAac, true);
         }
@@ -289,7 +289,7 @@ public class A2dpStateMachineTest {
         // Update selected codec with selectable codec unchanged.
         // Selected codec = AAC, selectable codec = SBC+AAC
         mStateMachine.processCodecConfigEvent(
-                new CodecStatusReport(codecStatusAacAndSbcAac, List.of()));
+                new CodecStatusReport(codecStatusAacAndSbcAac, List.of(), null));
         verify(mService).codecConfigUpdated(mDevice, codecStatusAacAndSbcAac, false);
         verify(mService, times(2)).updateOptionalCodecsSupport(mDevice);
         verify(mService, times(4)).updateLowLatencyAudioSupport(mDevice);
@@ -297,7 +297,7 @@ public class A2dpStateMachineTest {
         // Update selected codec
         // Selected codec = OPUS, selectable codec = SBC+AAC+OPUS
         mStateMachine.processCodecConfigEvent(
-                new CodecStatusReport(codecStatusOpusAndSbcAacOpus, List.of()));
+                new CodecStatusReport(codecStatusOpusAndSbcAacOpus, List.of(), null));
         if (!offloadEnabled) {
             verify(mService).codecConfigUpdated(mDevice, codecStatusOpusAndSbcAacOpus, true);
         }
@@ -308,7 +308,7 @@ public class A2dpStateMachineTest {
         // Update selected codec with selectable codec changed.
         // Selected codec = SBC, selectable codec = SBC+AAC
         mStateMachine.processCodecConfigEvent(
-                new CodecStatusReport(codecStatusSbcAndSbcAac, List.of()));
+                new CodecStatusReport(codecStatusSbcAndSbcAac, List.of(), null));
         if (!offloadEnabled) {
             verify(mService).codecConfigUpdated(mDevice, codecStatusSbcAndSbcAac, true);
         }
@@ -333,7 +333,7 @@ public class A2dpStateMachineTest {
                         Arrays.asList(codecsSelectableSbcAac),
                         Arrays.asList(codecsSelectableSbc));
         mStateMachine.processCodecConfigEvent(
-                new CodecStatusReport(codecStatusSbcAndSbc, List.of()));
+                new CodecStatusReport(codecStatusSbcAndSbc, List.of(), null));
 
         mStateMachine.dump(new StringBuilder());
     }

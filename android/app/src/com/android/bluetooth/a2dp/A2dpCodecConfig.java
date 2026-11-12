@@ -81,12 +81,7 @@ class A2dpCodecConfig {
         return mCodecConfigOffloading;
     }
 
-    /**
-     * Sends a codec config request to the native stack, unless the codec already runs with it.
-     *
-     * @return {@code true} when the request was sent or the codec already runs with it
-     */
-    boolean setCodecConfigPreference(
+    CodecConfigRequestResult setCodecConfigPreference(
             BluetoothDevice device,
             BluetoothCodecStatus codecStatus,
             BluetoothCodecConfig newCodecConfig) {
@@ -98,13 +93,13 @@ class A2dpCodecConfig {
             // Do not set codec preference to native if the selectableCodecs not contain mandatory
             // codec. The reason could be remote codec negotiation is not completed yet.
             Log.w(TAG, "setCodecConfigPreference: must have mandatory codec before changing.");
-            return false;
+            return CodecConfigRequestResult.NOT_READY;
         }
         if (!codecStatus.isCodecConfigSelectable(newCodecConfig)) {
             Log.w(
                     TAG,
                     "setCodecConfigPreference: invalid codec " + Objects.toString(newCodecConfig));
-            return false;
+            return CodecConfigRequestResult.NOT_SELECTABLE;
         }
 
         // Check whether the codecConfig would change current codec config.
@@ -117,13 +112,14 @@ class A2dpCodecConfig {
                                         newCodecConfig)))) {
             // Same codec with same parameters, no need to send this request to native.
             Log.w(TAG, "setCodecConfigPreference: codec not changed.");
-            // A request for a codec that loses to the running codec on priority is dropped.
-            return prioritizedCodecType == newCodecConfig.getCodecType();
+            return CodecConfigRequestResult.UNCHANGED;
         }
 
         BluetoothCodecConfig[] codecConfigArray = new BluetoothCodecConfig[1];
         codecConfigArray[0] = newCodecConfig;
-        return mA2dpNativeInterface.setCodecConfigPreference(device, codecConfigArray);
+        return mA2dpNativeInterface.setCodecConfigPreference(device, codecConfigArray)
+                ? CodecConfigRequestResult.SENT
+                : CodecConfigRequestResult.REJECTED_BY_STACK;
     }
 
     /**
@@ -131,7 +127,7 @@ class A2dpCodecConfig {
      * config. The request uses the priority reported for the running codec, so it does not change
      * which codec the connection uses.
      */
-    void requestQualityLevel(
+    CodecConfigRequestResult requestQualityLevel(
             BluetoothDevice device, BluetoothCodecStatus codecStatus, CodecQualityLevel level) {
         BluetoothCodecConfig running = codecStatus.getCodecConfig();
         BluetoothCodecConfig request =
@@ -146,8 +142,7 @@ class A2dpCodecConfig {
                         .setCodecSpecific3(running.getCodecSpecific3())
                         .setCodecSpecific4(running.getCodecSpecific4())
                         .build();
-        // A dropped request leaves the stored level as it is, for the next codec negotiation.
-        boolean unusedSentOrRunning = setCodecConfigPreference(device, codecStatus, request);
+        return setCodecConfigPreference(device, codecStatus, request);
     }
 
     void enableOptionalCodecs(BluetoothDevice device, BluetoothCodecStatus currentCodecStatus) {

@@ -2043,6 +2043,12 @@ class AdapterServiceBinder extends IBluetooth.Stub {
     }
 
     @Override
+    public IBinder getAudioQuality() {
+        AdapterService service = getService();
+        return service == null ? null : service.getAudioQuality();
+    }
+
+    @Override
     public int getKeyMissingCount(BluetoothDevice device, AttributionSource source) {
         requireNonNull(device);
         AdapterService service = getService();

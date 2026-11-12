@@ -29,6 +29,7 @@ import static java.util.Objects.requireNonNull;
 import static java.util.Objects.requireNonNullElseGet;
 
 import android.annotation.NonNull;
+import android.annotation.Nullable;
 import android.bluetooth.BluetoothA2dp;
 import android.bluetooth.BluetoothA2dp.OptionalCodecsPreferenceStatus;
 import android.bluetooth.BluetoothA2dp.OptionalCodecsSupportStatus;
@@ -69,6 +70,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Provides Bluetooth A2DP profile, as a service in the Bluetooth application. */
 public class A2dpService extends ConnectableProfile {
@@ -93,6 +95,7 @@ public class A2dpService extends ConnectableProfile {
     private BluetoothDevice mExposedActiveDevice;
     private final ConcurrentMap<BluetoothDevice, A2dpStateMachine> mStateMachines =
             new ConcurrentHashMap<>();
+    private final List<CodecStatusListener> mCodecStatusListeners = new CopyOnWriteArrayList<>();
 
     // Protect setActiveDevice()/removeActiveDevice() so all invoked is handled sequentially
     private final Object mActiveSwitchingGuard = new Object();
@@ -656,10 +659,6 @@ public class A2dpService extends ConnectableProfile {
     /**
      * Sets the codec configuration preference.
      *
-     * <p>The quality level selected by the codec specific value 1 of a request for the running
-     * codec is stored for the device and the codec once the native stack accepts the request, and
-     * requested again after every codec negotiation with the device.
-     *
      * @param device the remote Bluetooth device. If null, use the current active A2DP Bluetooth
      *     device.
      * @param codecConfig the codec configuration preference
@@ -684,55 +683,54 @@ public class A2dpService extends ConnectableProfile {
             Log.e(TAG, "setCodecConfigPreference: Codec status is null");
             return;
         }
-        BluetoothCodecType codecType = codecConfig.getExtendedCodecType();
-        // The levels of a codec are known only while it runs, so a request that switches the codec,
-        // such as one from the developer options, stores no level.
-        if (mA2dpCodecConfig.setCodecConfigPreference(device, codecStatus, codecConfig)
-                && codecType != null) {
-            getQualityLevels(device, codecType).stream()
-                    .filter(level -> level.getCodecSpecific1() == codecConfig.getCodecSpecific1())
-                    .findFirst()
-                    .ifPresent(
-                            level ->
-                                    getStorage()
-                                            .setA2dpChosenQualityLevelId(
-                                                    device, codecType, level.getId()));
-        }
+        // The binder API returns nothing, and the codec config logs every dropped request.
+        CodecConfigRequestResult unusedReportedInLog =
+                mA2dpCodecConfig.setCodecConfigPreference(device, codecStatus, codecConfig);
     }
 
     /**
-     * Requests again the quality level stored for the codec negotiated with the device. The native
-     * stack drops the requested codec specific values when a connection closes.
+     * Gets the codec status of the connection to the device, with the quality levels of its codec.
      *
      * @param device the remote Bluetooth device
+     * @return the codec status, or null until the native stack reports one for the connection
      */
-    void requestChosenQualityLevel(BluetoothDevice device) {
-        BluetoothCodecStatus codecStatus = getCodecStatus(device);
-        if (codecStatus == null) {
-            return;
+    public @Nullable CodecStatusReport getCodecStatusReport(BluetoothDevice device) {
+        synchronized (mStateMachines) {
+            A2dpStateMachine sm = mStateMachines.get(device);
+            return sm == null ? null : sm.getCodecStatusReport();
         }
-        BluetoothCodecType codecType = codecStatus.getCodecConfig().getExtendedCodecType();
-        if (codecType == null) {
-            return;
-        }
-        String chosenId = getStorage().getA2dpChosenQualityLevelId(device, codecType);
-        getQualityLevels(device, codecType).stream()
-                .filter(level -> level.getId().equals(chosenId))
-                .findFirst()
-                .ifPresent(
-                        level -> mA2dpCodecConfig.requestQualityLevel(device, codecStatus, level));
     }
 
     /**
-     * Gets the quality levels of the codec running on the connection to the device when it is
-     * {@code codecType}, and none for any other codec.
+     * Requests a quality level of the running codec on the connection to the device.
+     *
+     * @param device the remote Bluetooth device
+     * @param level one of the quality levels of the running codec
      */
-    private List<CodecQualityLevel> getQualityLevels(
-            BluetoothDevice device, BluetoothCodecType codecType) {
-        synchronized (mStateMachines) {
-            A2dpStateMachine sm = mStateMachines.get(device);
-            return sm == null ? List.of() : sm.getQualityLevels(codecType);
+    public CodecConfigRequestResult requestQualityLevel(
+            BluetoothDevice device, CodecQualityLevel level) {
+        BluetoothCodecStatus codecStatus = getCodecStatus(device);
+        if (codecStatus == null) {
+            return CodecConfigRequestResult.NOT_CONNECTED;
         }
+        return mA2dpCodecConfig.requestQualityLevel(device, codecStatus, level);
+    }
+
+    /** Registers a listener for the codec status of each connected device. */
+    public void registerCodecStatusListener(CodecStatusListener listener) {
+        mCodecStatusListeners.add(requireNonNull(listener));
+    }
+
+    void codecStatusReported(
+            BluetoothDevice device,
+            @Nullable CodecStatusReport previous,
+            CodecStatusReport current) {
+        mCodecStatusListeners.forEach(
+                listener -> listener.onCodecStatusReported(device, previous, current));
+    }
+
+    void deviceDisconnected(BluetoothDevice device) {
+        mCodecStatusListeners.forEach(listener -> listener.onDisconnected(device));
     }
 
     /**

@@ -122,9 +122,8 @@ message A2dpSettings {
   optional bool optional_codecs_supported = 1;
   optional bool optional_codecs_enabled = 2;
 
-  // Id of the quality level selected by the last
-  // BluetoothA2dp#setCodecConfigPreference request accepted by the native stack
-  // for each codec, keyed by BluetoothCodecType#getCodecId. Each codec of the
+  // Id of the quality level last set through AudioQualityManager#setLevel for
+  // each codec, keyed by BluetoothCodecType#getCodecId. Each codec of the
   // native stack defines its levels and their ids. The level stored for the
   // negotiated codec is requested again after every codec negotiation of a
   // connection.

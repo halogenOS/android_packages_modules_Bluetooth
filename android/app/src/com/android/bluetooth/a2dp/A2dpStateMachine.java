@@ -50,7 +50,6 @@ import static android.bluetooth.BluetoothProfile.getConnectionStateName;
 import android.bluetooth.BluetoothA2dp;
 import android.bluetooth.BluetoothCodecConfig;
 import android.bluetooth.BluetoothCodecStatus;
-import android.bluetooth.BluetoothCodecType;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothProfile;
 import android.bluetooth.BluetoothProtoEnums;
@@ -103,8 +102,7 @@ final class A2dpStateMachine extends StateMachine {
     private boolean mIsPlaying = false;
     private int mConnectionState = STATE_DISCONNECTED;
     private int mLastConnectionState = -1;
-    private BluetoothCodecStatus mCodecStatus;
-    private List<CodecQualityLevel> mQualityLevels = List.of();
+    private CodecStatusReport mCodecStatusReport;
 
     // Disconnection reason from BluetoothStatusCodes.
     private int mReason = 0;
@@ -172,8 +170,7 @@ final class A2dpStateMachine extends StateMachine {
             mConnectionState = STATE_DISCONNECTED;
             synchronized (A2dpStateMachine.this) {
                 // A reconnect reads only the codec status reported for the new connection.
-                mCodecStatus = null;
-                mQualityLevels = List.of();
+                mCodecStatusReport = null;
             }
 
             removeDeferredMessages(MESSAGE_DISCONNECT);
@@ -181,6 +178,7 @@ final class A2dpStateMachine extends StateMachine {
             if (mLastConnectionState != -1) {
                 // Don't broadcast during startup
                 broadcastConnectionState(mConnectionState, mLastConnectionState);
+                mA2dpService.deviceDisconnected(mDevice);
                 if (mIsPlaying) {
                     Log.i(TAG, "Disconnected: stopped playing: " + mDevice);
                     mIsPlaying = false;
@@ -488,9 +486,10 @@ final class A2dpStateMachine extends StateMachine {
             // it differs from what we had saved before.
             mA2dpService.updateOptionalCodecsSupport(mDevice);
             mA2dpService.updateLowLatencyAudioSupport(mDevice);
-            // A codec status reported before the connection gets its stored level here. One
-            // reported after the connection gets it in processCodecConfigEvent.
-            mA2dpService.requestChosenQualityLevel(mDevice);
+            CodecStatusReport codecStatusReport = getCodecStatusReport();
+            if (codecStatusReport != null) {
+                mA2dpService.codecStatusReported(mDevice, null, codecStatusReport);
+            }
 
             broadcastConnectionState(mConnectionState, mLastConnectionState);
             // Upon connected, the audio starts out as stopped
@@ -621,21 +620,14 @@ final class A2dpStateMachine extends StateMachine {
 
     BluetoothCodecStatus getCodecStatus() {
         synchronized (this) {
-            return mCodecStatus;
+            return mCodecStatusReport == null ? null : mCodecStatusReport.getCodecStatus();
         }
     }
 
-    /**
-     * Gets the quality levels of the running codec when it is {@code codecType}, and none for any
-     * other codec.
-     */
-    List<CodecQualityLevel> getQualityLevels(BluetoothCodecType codecType) {
+    /** Gets the codec status with the quality levels of its codec, or null before the first. */
+    CodecStatusReport getCodecStatusReport() {
         synchronized (this) {
-            return mCodecStatus != null
-                            && codecType.equals(
-                                    mCodecStatus.getCodecConfig().getExtendedCodecType())
-                    ? mQualityLevels
-                    : List.of();
+            return mCodecStatusReport;
         }
     }
 
@@ -644,14 +636,16 @@ final class A2dpStateMachine extends StateMachine {
     void processCodecConfigEvent(CodecStatusReport report) {
         BluetoothCodecStatus newCodecStatus = report.getCodecStatus();
         BluetoothCodecConfig prevCodecConfig = null;
-        BluetoothCodecStatus prevCodecStatus = mCodecStatus;
+        BluetoothCodecStatus prevCodecStatus = null;
+        CodecStatusReport prevReport;
 
         synchronized (this) {
-            if (mCodecStatus != null) {
-                prevCodecConfig = mCodecStatus.getCodecConfig();
+            prevReport = mCodecStatusReport;
+            if (prevReport != null) {
+                prevCodecStatus = prevReport.getCodecStatus();
+                prevCodecConfig = prevCodecStatus.getCodecConfig();
             }
-            mCodecStatus = newCodecStatus;
-            mQualityLevels = report.getQualityLevels();
+            mCodecStatusReport = report;
         }
 
         // The following is a large enough debug operation such that we want to guard it was an
@@ -672,30 +666,26 @@ final class A2dpStateMachine extends StateMachine {
             }
         }
 
-        if (isConnected() && !sameSelectableCodec(prevCodecStatus, mCodecStatus)) {
+        if (isConnected() && !sameSelectableCodec(prevCodecStatus, newCodecStatus)) {
             // Remote selectable codec could be changed if codec config changed
             // in connected state, we need to re-check optional codec status
             // for this codec change event.
             mA2dpService.updateOptionalCodecsSupport(mDevice);
         }
-        if (isConnected()
-                && (!sameSelectableCodec(prevCodecStatus, mCodecStatus)
-                        || codecTypeChanged(prevCodecConfig, newCodecStatus.getCodecConfig()))) {
-            // A request is dropped until the selectable codecs include the mandatory codec, so the
-            // stored level is requested again when they change, and for a newly negotiated codec.
-            mA2dpService.requestChosenQualityLevel(mDevice);
+        if (isConnected()) {
+            mA2dpService.codecStatusReported(mDevice, prevReport, report);
         }
         mA2dpService.updateLowLatencyAudioSupport(mDevice);
         if (mA2dpOffloadEnabled) {
-            BluetoothCodecConfig newCodecConfig = mCodecStatus.getCodecConfig();
+            BluetoothCodecConfig newCodecConfig = newCodecStatus.getCodecConfig();
             if (!newCodecConfig.sameAudioFeedingParameters(prevCodecConfig)
                     || !newCodecConfig.sameCodecSpecificParameters(prevCodecConfig)) {
-                mA2dpService.codecConfigUpdated(mDevice, mCodecStatus, false);
+                mA2dpService.codecConfigUpdated(mDevice, newCodecStatus, false);
             }
         } else {
             boolean sameAudioFeedingParameters =
                     newCodecStatus.getCodecConfig().sameAudioFeedingParameters(prevCodecConfig);
-            mA2dpService.codecConfigUpdated(mDevice, mCodecStatus, sameAudioFeedingParameters);
+            mA2dpService.codecConfigUpdated(mDevice, newCodecStatus, sameAudioFeedingParameters);
         }
     }
 
@@ -792,14 +782,6 @@ final class A2dpStateMachine extends StateMachine {
         return c1.containsAll(c2);
     }
 
-    private static boolean codecTypeChanged(
-            BluetoothCodecConfig prevCodecConfig, BluetoothCodecConfig newCodecConfig) {
-        return prevCodecConfig == null
-                || !Objects.equals(
-                        prevCodecConfig.getExtendedCodecType(),
-                        newCodecConfig.getExtendedCodecType());
-    }
-
     private static String messageWhatToString(int what) {
         return switch (what) {
             case MESSAGE_CONNECT -> "CONNECT";
@@ -841,15 +823,12 @@ final class A2dpStateMachine extends StateMachine {
                         + ", getOptionalCodecsEnabled: "
                         + mA2dpService.getOptionalCodecsEnabled(mDevice));
         synchronized (this) {
-            if (mCodecStatus != null) {
-                ProfileService.println(sb, "  mCodecConfig: " + mCodecStatus.getCodecConfig());
+            if (mCodecStatusReport != null) {
+                BluetoothCodecStatus codecStatus = mCodecStatusReport.getCodecStatus();
+                ProfileService.println(sb, "  mCodecConfig: " + codecStatus.getCodecConfig());
                 ProfileService.println(sb, "  mCodecsSelectableCapabilities:");
-                for (BluetoothCodecConfig config : mCodecStatus.getCodecsSelectableCapabilities()) {
+                for (BluetoothCodecConfig config : codecStatus.getCodecsSelectableCapabilities()) {
                     ProfileService.println(sb, "    " + config);
-                }
-                ProfileService.println(sb, "  mQualityLevels:");
-                for (CodecQualityLevel level : mQualityLevels) {
-                    ProfileService.println(sb, "    " + level);
                 }
             }
         }

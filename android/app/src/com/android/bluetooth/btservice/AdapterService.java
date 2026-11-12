@@ -131,6 +131,7 @@ import com.android.bluetooth.Util;
 import com.android.bluetooth.Utils;
 import com.android.bluetooth.a2dp.A2dpService;
 import com.android.bluetooth.a2dpsink.A2dpSinkService;
+import com.android.bluetooth.audioquality.AudioQualityService;
 import com.android.bluetooth.avrcp.AvrcpTargetService;
 import com.android.bluetooth.avrcpcontroller.AvrcpControllerService;
 import com.android.bluetooth.bas.BatteryService;
@@ -376,6 +377,7 @@ public class AdapterService extends Service {
     private Optional<PhonePolicy> mPhonePolicy = Optional.empty();
 
     private ActiveDeviceManager mActiveDeviceManager;
+    private AudioQualityService mAudioQualityService;
     private CompanionManager mCompanionManager;
     private AppOpsManager mAppOps;
 
@@ -1098,6 +1100,8 @@ public class AdapterService extends Service {
         mActiveDeviceManager = new ActiveDeviceManager(this, mStorage);
         mActiveDeviceManager.start();
 
+        mAudioQualityService = new AudioQualityService(this, mStorage);
+
         mCompanionManager = new CompanionManager(this);
 
         mBluetoothSocketManagerBinder = new BluetoothSocketManagerBinder(this);
@@ -1378,8 +1382,13 @@ public class AdapterService extends Service {
                                 mCompanionDeviceManager);
                 yield mGattService;
             }
-            case BluetoothProfile.A2DP ->
-                    new A2dpService(this, mStorage, mActiveDeviceManager, mCompanionDeviceManager);
+            case BluetoothProfile.A2DP -> {
+                A2dpService a2dpService =
+                        new A2dpService(
+                                this, mStorage, mActiveDeviceManager, mCompanionDeviceManager);
+                a2dpService.registerCodecStatusListener(mAudioQualityService);
+                yield a2dpService;
+            }
             case BluetoothProfile.A2DP_SINK -> new A2dpSinkService(this);
             case BluetoothProfile.AVRCP_CONTROLLER -> new AvrcpControllerService(this);
             case BluetoothProfile.AVRCP -> new AvrcpTargetService(this, mStorage, mUserManager);
@@ -1632,6 +1641,10 @@ public class AdapterService extends Service {
 
         if (mActiveDeviceManager != null) {
             mActiveDeviceManager.cleanup();
+        }
+
+        if (mAudioQualityService != null) {
+            mAudioQualityService.cleanup();
         }
 
         if (mBluetoothSocketManagerBinder != null) {
@@ -4345,6 +4358,11 @@ public class AdapterService extends Service {
     @Nullable
     IBinder getDistanceMeasurement() {
         return mGattService == null ? null : mGattService.getDistanceMeasurement();
+    }
+
+    @Nullable
+    IBinder getAudioQuality() {
+        return mAudioQualityService == null ? null : mAudioQualityService.getBinder();
     }
 
     void getProfile(int id, IBluetoothProfileCallback callback) {
