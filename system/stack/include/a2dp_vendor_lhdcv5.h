@@ -46,6 +46,7 @@ public:
   virtual ~A2dpCodecConfigLhdcV5Source();
 
   bool init() override;
+  btav_a2dp_codec_quality_t getQuality() const override;
 
 private:
   bool useRtpHeaderMarkerBit() const override;

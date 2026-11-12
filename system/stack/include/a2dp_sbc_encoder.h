@@ -29,6 +29,13 @@
 
 #include "stack/include/a2dp_codec_api.h"
 
+// Codec specific value 1 that selects SBC HD, the dual channel bitrate of SBC.
+inline constexpr int64_t kSbcHdCodecSpecific1 = 0x1337;
+
+// Codec specific value 1 that selects standard SBC. The codec uses its running codec specific
+// value 1 for a request with 0, so standard SBC is requested with 1.
+inline constexpr int64_t kSbcStandardCodecSpecific1 = 1;
+
 // Initialize the A2DP SBC encoder.
 // |p_peer_params| contains the A2DP peer information
 // The current A2DP codec config is in |a2dp_codec_config|.

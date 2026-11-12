@@ -42,6 +42,7 @@
 #include "internal_include/bt_trace.h"
 #include "stack/include/a2dp_api.h"
 #include "stack/include/a2dp_codec_api.h"
+#include "stack/include/a2dp_codec_quality.h"
 #include "stack/include/a2dp_constants.h"
 #include "stack/include/a2dp_sbc_constants.h"
 #include "stack/include/a2dp_sbc_decoder.h"
@@ -838,6 +839,26 @@ A2dpCodecConfigSbcSource::A2dpCodecConfigSbcSource(btav_a2dp_codec_priority_t co
 A2dpCodecConfigSbcSource::~A2dpCodecConfigSbcSource() {}
 
 bool A2dpCodecConfigSbcSource::init() { return true; }
+
+static constexpr A2dpCodecQualityLevelEntry kSbcQualityLevels[] = {
+        {.id = "hd", .name = "HD", .quality_mode = kSbcHdCodecSpecific1, .rank = 0},
+        {.id = "standard",
+         .name = "Standard",
+         .quality_mode = kSbcStandardCodecSpecific1,
+         .rank = 1},
+};
+static_assert(A2DP_QualityLevelEntriesAreDistinct(kSbcQualityLevels));
+
+btav_a2dp_codec_quality_t A2dpCodecConfigSbcSource::getQuality() const {
+  std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
+  int64_t running_quality_mode = codec_config_.codec_specific_1 == kSbcHdCodecSpecific1
+                                         ? kSbcHdCodecSpecific1
+                                         : kSbcStandardCodecSpecific1;
+  return A2DP_BuildCodecQuality(kSbcQualityLevels, running_quality_mode,
+                                [](const A2dpCodecQualityLevelEntry& entry) {
+                                  return entry.toLevel(entry.quality_mode, std::nullopt);
+                                });
+}
 
 bool A2dpCodecConfigSbcSource::useRtpHeaderMarkerBit() const { return false; }
 

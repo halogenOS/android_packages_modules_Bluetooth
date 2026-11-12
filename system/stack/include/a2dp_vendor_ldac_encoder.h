@@ -62,6 +62,10 @@ int a2dp_vendor_ldac_get_effective_frame_size();
 // |timestamp_us| is the current timestamp (in microseconds).
 void a2dp_vendor_ldac_send_frames(uint64_t timestamp_us);
 
+// Gets the quality mode index the A2DP LDAC encoder runs at for codec specific value 1
+// |codec_specific_1|.
+int a2dp_vendor_ldac_running_quality_mode(int64_t codec_specific_1);
+
 // Set transmit queue length for the A2DP LDAC ABR(Adaptive Bit Rate) mechanism.
 void a2dp_vendor_ldac_set_transmit_queue_length(size_t transmit_queue_length);
 

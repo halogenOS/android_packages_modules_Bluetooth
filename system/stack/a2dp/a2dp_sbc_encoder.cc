@@ -176,7 +176,7 @@ static void a2dp_sbc_encoder_update(A2dpCodecConfig* a2dp_codec_config, bool* p_
   const uint8_t* p_codec_info = codec_info;
 
   btav_a2dp_codec_config_t codec_config = a2dp_codec_config->getCodecConfig();
-  a2dp_sbc_encoder_cb.hd = codec_config.codec_specific_1 == 0x1337;
+  a2dp_sbc_encoder_cb.hd = codec_config.codec_specific_1 == kSbcHdCodecSpecific1;
 
   min_bitpool = A2DP_GetMinBitpoolSbc(p_codec_info);
   max_bitpool = A2DP_GetMaxBitpoolSbc(p_codec_info);

@@ -50,6 +50,7 @@ public:
   virtual ~A2dpCodecConfigAacSource();
 
   bool init() override;
+  btav_a2dp_codec_quality_t getQuality() const override;
 
 private:
   bool useRtpHeaderMarkerBit() const override;

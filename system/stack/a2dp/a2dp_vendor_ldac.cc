@@ -37,6 +37,7 @@
 #include "internal_include/bt_trace.h"
 #include "stack/include/a2dp_api.h"
 #include "stack/include/a2dp_codec_api.h"
+#include "stack/include/a2dp_codec_quality.h"
 #include "stack/include/a2dp_constants.h"
 #include "stack/include/a2dp_vendor_ldac_constants.h"
 #include "stack/include/a2dp_vendor_ldac_encoder.h"
@@ -283,9 +284,10 @@ bool A2DP_VendorCodecEqualsLdac(const uint8_t* p_codec_info_a, const uint8_t* p_
          (ldac_cie_a.channelMode == ldac_cie_b.channelMode);
 }
 
-int A2dpCodecConfigLdacBase::getTrackBitRate() const {
-  int samplerate = A2DP_GetTrackSampleRate(ota_codec_config_.data());
-  switch (codec_config_.codec_specific_1 % 10) {
+// Gets the bitrate in bits per second that LDAC quality mode |quality_mode_index| sends at
+// |samplerate|. The adaptive mode is given its highest bitrate.
+static int ldacQualityModeBitRate(int64_t quality_mode_index, int samplerate) {
+  switch (quality_mode_index) {
     case 0:
       if (samplerate == 44100 || samplerate == 88200) {
         return 909000;
@@ -313,6 +315,22 @@ int A2dpCodecConfigLdacBase::getTrackBitRate() const {
       }
   }
   return 0;
+}
+
+int A2dpCodecConfigLdacBase::getTrackBitRate() const {
+  return ldacQualityModeBitRate(
+          a2dp_vendor_ldac_running_quality_mode(codec_config_.codec_specific_1),
+          A2DP_GetTrackSampleRate(ota_codec_config_.data()));
+}
+
+// Gets the bitrate of the LDAC quality level with quality mode |quality_mode_index| at
+// |samplerate|.
+static btav_a2dp_quality_bitrate_t ldacQualityLevelBitrate(int quality_mode_index, int samplerate) {
+  if (quality_mode_index == A2DP_LDAC_QUALITY_ABR) {
+    return btav_a2dp_adaptive_bitrate_t{};
+  }
+  return btav_a2dp_fixed_bitrate_t{.bits_per_second =
+                                           ldacQualityModeBitRate(quality_mode_index, samplerate)};
 }
 
 int A2DP_VendorGetTrackSampleRateLdac(const uint8_t* p_codec_info) {
@@ -563,6 +581,32 @@ bool A2dpCodecConfigLdacSource::init() {
   }
 
   return true;
+}
+
+static constexpr A2dpCodecQualityLevelEntry kLdacQualityLevels[] = {
+        {.id = "quality", .name = "Quality", .quality_mode = A2DP_LDAC_QUALITY_HIGH, .rank = 0},
+        {.id = "balanced", .name = "Balanced", .quality_mode = A2DP_LDAC_QUALITY_MID, .rank = 1},
+        {.id = "connection",
+         .name = "Connection",
+         .quality_mode = A2DP_LDAC_QUALITY_LOW,
+         .rank = 2},
+        {.id = "best_effort",
+         .name = "Best effort",
+         .quality_mode = A2DP_LDAC_QUALITY_ABR,
+         .rank = 3},
+};
+static_assert(A2DP_QualityLevelEntriesAreDistinct(kLdacQualityLevels));
+
+btav_a2dp_codec_quality_t A2dpCodecConfigLdacSource::getQuality() const {
+  std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
+  int samplerate = A2DP_GetTrackSampleRate(ota_codec_config_.data());
+  return A2DP_BuildCodecQuality(
+          kLdacQualityLevels, a2dp_vendor_ldac_running_quality_mode(codec_config_.codec_specific_1),
+          [samplerate](const A2dpCodecQualityLevelEntry& entry) {
+            int quality_mode_index = static_cast<int>(entry.quality_mode);
+            return entry.toLevel(A2DP_LdacCodecSpecific1OfQualityMode(quality_mode_index),
+                                 ldacQualityLevelBitrate(quality_mode_index, samplerate));
+          });
 }
 
 bool A2dpCodecConfigLdacSource::useRtpHeaderMarkerBit() const { return false; }

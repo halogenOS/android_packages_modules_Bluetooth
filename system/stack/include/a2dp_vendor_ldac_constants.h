@@ -21,6 +21,9 @@
 #ifndef A2DP_VENDOR_LDAC_CONSTANTS_H
 #define A2DP_VENDOR_LDAC_CONSTANTS_H
 
+#include <cstdint>
+#include <optional>
+
 // LDAC Quality Mode Index
 #define A2DP_LDAC_QUALITY_HIGH 0  // Equal to LDACBT_EQMID_HQ 990kbps
 #define A2DP_LDAC_QUALITY_MID 1   // Equal to LDACBT_EQMID_SQ 660kbps
@@ -28,6 +31,19 @@
 #define A2DP_LDAC_QUALITY_ABR 3   // ABR mode, range: 990,660,492,396,330(kbps)
 // ABR mode in offload, range: 990,660,492,396,330(kbps)
 #define A2DP_LDAC_QUALITY_ABR_OFFLOAD 0x7F
+
+// LDAC reads the quality mode index from codec specific value 1 modulo 10, and 0 as no choice. A
+// chosen mode is sent as 1000 plus its index, as the LDAC developer option sends it.
+inline constexpr int64_t A2DP_LdacCodecSpecific1OfQualityMode(int quality_mode_index) {
+  return 1000 + quality_mode_index;
+}
+
+inline constexpr std::optional<int> A2DP_LdacQualityModeOf(int64_t codec_specific_1) {
+  if (codec_specific_1 == 0) {
+    return std::nullopt;
+  }
+  return static_cast<int>(codec_specific_1 % 10);
+}
 
 // Length of the LDAC Media Payload header
 #define A2DP_LDAC_MPL_HDR_LEN 1

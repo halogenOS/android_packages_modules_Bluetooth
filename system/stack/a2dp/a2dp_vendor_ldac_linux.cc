@@ -74,6 +74,8 @@ A2dpCodecConfigLdacSource::~A2dpCodecConfigLdacSource() {}
 
 bool A2dpCodecConfigLdacSource::init() { return false; }
 
+btav_a2dp_codec_quality_t A2dpCodecConfigLdacSource::getQuality() const { return {}; }
+
 bool A2dpCodecConfigLdacSource::useRtpHeaderMarkerBit() const { return false; }
 
 void A2dpCodecConfigLdacSource::debug_codec_dump(int fd) {}

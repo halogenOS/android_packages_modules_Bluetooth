@@ -44,6 +44,7 @@
 #include "stack/include/a2dp_aac_encoder.h"
 #include "stack/include/a2dp_api.h"
 #include "stack/include/a2dp_codec_api.h"
+#include "stack/include/a2dp_codec_quality.h"
 #include "stack/include/a2dp_constants.h"
 #include "stack/include/avdt_api.h"
 #include "stack/include/bt_hdr.h"
@@ -732,6 +733,37 @@ bool A2dpCodecConfigAacSource::init() {
   }
 
   return true;
+}
+
+static constexpr A2dpCodecQualityLevelEntry kAacQualityLevels[] = {
+        {.id = "constant",
+         .name = "Constant",
+         .quality_mode = static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_VBR_C),
+         .rank = 0},
+        {.id = "variable",
+         .name = "Variable",
+         .quality_mode = static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_VBR_5),
+         .rank = 1},
+};
+static_assert(A2DP_QualityLevelEntriesAreDistinct(kAacQualityLevels));
+
+btav_a2dp_codec_quality_t A2dpCodecConfigAacSource::getQuality() const {
+  std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
+  // Without a variable bitrate on both sides, AAC runs at a constant bitrate.
+  if (codec_selectable_capability_.codec_specific_1 ==
+      static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_CBR)) {
+    return {};
+  }
+  // The encoder runs every variable bitrate mode other than VBR_C at a variable bitrate.
+  int64_t constant = static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_VBR_C);
+  int64_t running_quality_mode =
+          codec_config_.codec_specific_1 == constant
+                  ? constant
+                  : static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_VBR_5);
+  return A2DP_BuildCodecQuality(kAacQualityLevels, running_quality_mode,
+                                [](const A2dpCodecQualityLevelEntry& entry) {
+                                  return entry.toLevel(entry.quality_mode, std::nullopt);
+                                });
 }
 
 bool A2dpCodecConfigAacSource::useRtpHeaderMarkerBit() const { return true; }

@@ -95,6 +95,11 @@ public:
   // Returns the bitrate of current codec configuration, or 0 if not configured
   virtual int getTrackBitRate() const;
 
+  // Gets the quality levels the user can choose between on the current codec configuration, and
+  // the level the codec runs at. The list of levels is empty for a codec that runs at one fixed
+  // quality.
+  virtual btav_a2dp_codec_quality_t getQuality() const { return {}; }
+
   // Copies out the current OTA codec config to |p_codec_info|.
   // Returns true if the current codec config is valid and copied,
   // otherwise false.

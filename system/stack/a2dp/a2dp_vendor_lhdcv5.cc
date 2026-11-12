@@ -27,10 +27,13 @@
 
 #include <bluetooth/log.h>
 
+#include <algorithm>
 #include <cstring>
+#include <optional>
 
 #include "internal_include/bt_trace.h"
 #include "osi/include/osi.h"
+#include "stack/include/a2dp_codec_quality.h"
 #include "stack/include/a2dp_constants.h"
 #include "stack/include/a2dp_vendor_lhdcv5_encoder.h"
 
@@ -628,36 +631,40 @@ bool A2DP_VendorCodecEqualsLhdcV5(const uint8_t* p_codec_info_a, const uint8_t* 
          (lhdc_cie_a.hasFeatureLLESS48K == lhdc_cie_b.hasFeatureLLESS48K);
 }
 
-int A2dpCodecConfigLhdcV5Base::getTrackBitRate() const {
-  uint8_t bitRateIndex = 0;
+// Gets the bitrate in bits per second of LHDC quality mode |bitRateIndex|, or -1 for an
+// unknown mode.
+static int lhdcV5QualityModeBitRate(uint8_t bitRateIndex) {
+  switch (bitRateIndex) {
+    case A2DP_LHDC_QUALITY_LOW0:
+      return 64000;
+    case A2DP_LHDC_QUALITY_LOW1:
+      return 160000;
+    case A2DP_LHDC_QUALITY_LOW2:
+      return 192000;
+    case A2DP_LHDC_QUALITY_LOW3:
+      return 256000;
+    case A2DP_LHDC_QUALITY_LOW4:
+      return 320000;
+    case A2DP_LHDC_QUALITY_LOW:
+      return 400000;
+    case A2DP_LHDC_QUALITY_MID:
+      return 500000;
+    case A2DP_LHDC_QUALITY_HIGH:
+      return 900000;
+    case A2DP_LHDC_QUALITY_HIGH1:
+      return 1000000;
+    case A2DP_LHDC_QUALITY_ABR:
+      return 9999999;
+    default:
+      log::debug("non-supported bitrate index ({})", bitRateIndex);
+      return -1;
+  }
+}
 
+int A2dpCodecConfigLhdcV5Base::getTrackBitRate() const {
   if ((codec_config_.codec_specific_1 & A2DP_LHDC_VENDOR_CMD_MASK) == A2DP_LHDC_QUALITY_MAGIC_NUM) {
-    bitRateIndex = codec_config_.codec_specific_1 & A2DP_LHDC_QUALITY_MASK;
-    switch (bitRateIndex) {
-      case A2DP_LHDC_QUALITY_LOW0:
-        return 64000;
-      case A2DP_LHDC_QUALITY_LOW1:
-        return 160000;
-      case A2DP_LHDC_QUALITY_LOW2:
-        return 192000;
-      case A2DP_LHDC_QUALITY_LOW3:
-        return 256000;
-      case A2DP_LHDC_QUALITY_LOW4:
-        return 320000;
-      case A2DP_LHDC_QUALITY_LOW:
-        return 400000;
-      case A2DP_LHDC_QUALITY_MID:
-        return 500000;
-      case A2DP_LHDC_QUALITY_HIGH:
-        return 900000;
-      case A2DP_LHDC_QUALITY_HIGH1:
-        return 1000000;
-      case A2DP_LHDC_QUALITY_ABR:
-        return 9999999;
-      default:
-        log::debug("non-supported bitrate index ({})", bitRateIndex);
-        return -1;
-    }
+    return lhdcV5QualityModeBitRate(
+            static_cast<uint8_t>(codec_config_.codec_specific_1 & A2DP_LHDC_QUALITY_MASK));
   }
   return 400000;
 }
@@ -1305,6 +1312,97 @@ static bool A2DP_MinBitRatetoQualityLevelLhdcV5(uint8_t* mode, uint8_t bitrate) 
   return false;
 }
 
+// The lowest and the highest fixed quality mode LHDC V5 runs at. ABR runs at every negotiated
+// config.
+struct LhdcV5QualityModeRange {
+  uint8_t lowest;
+  uint8_t highest;
+
+  bool allows(uint8_t quality_mode) const {
+    return quality_mode == A2DP_LHDC_QUALITY_ABR ||
+           (lowest <= quality_mode && quality_mode <= highest);
+  }
+};
+
+// Gets the range of fixed quality modes the target bitrates and the sample rate of |config| allow,
+// or nothing for a target bitrate without a quality mode.
+static std::optional<LhdcV5QualityModeRange> lhdcV5QualityModeRange(
+        const tA2DP_LHDCV5_CIE& config) {
+  LhdcV5QualityModeRange range;
+  if (!A2DP_MaxBitRatetoQualityLevelLhdcV5(&range.highest, config.maxTargetBitrate) ||
+      !A2DP_MinBitRatetoQualityLevelLhdcV5(&range.lowest, config.minTargetBitrate)) {
+    return std::nullopt;
+  }
+  // Sample rates from 96 kHz on need at least 256 kbps (LOW3).
+  if (config.sampleRate == A2DP_LHDCV5_SAMPLING_FREQ_96000 ||
+      config.sampleRate == A2DP_LHDCV5_SAMPLING_FREQ_192000) {
+    range.lowest = std::max<uint8_t>(range.lowest, A2DP_LHDC_QUALITY_LOW3);
+  }
+  // Sample rates up to 48 kHz allow at most 900 kbps (HIGH).
+  if (config.sampleRate == A2DP_LHDCV5_SAMPLING_FREQ_44100 ||
+      config.sampleRate == A2DP_LHDCV5_SAMPLING_FREQ_48000) {
+    range.highest = std::min<uint8_t>(range.highest, A2DP_LHDC_QUALITY_HIGH);
+  }
+  return range;
+}
+
+// Gets the quality mode the LHDC V5 encoder runs at for codec specific value 1
+// |codec_specific_1|. Without the quality mode marker, the encoder runs ABR.
+static uint8_t lhdcV5RunningQualityMode(int64_t codec_specific_1) {
+  if ((codec_specific_1 & A2DP_LHDC_VENDOR_CMD_MASK) != A2DP_LHDC_QUALITY_MAGIC_NUM) {
+    return A2DP_LHDC_QUALITY_ABR;
+  }
+  return static_cast<uint8_t>(codec_specific_1 & A2DP_LHDC_QUALITY_MASK);
+}
+
+// Gets the bitrate of the LHDC V5 quality level with |quality_mode|.
+static btav_a2dp_quality_bitrate_t lhdcV5QualityLevelBitrate(uint8_t quality_mode) {
+  if (quality_mode == A2DP_LHDC_QUALITY_ABR) {
+    return btav_a2dp_adaptive_bitrate_t{};
+  }
+  return btav_a2dp_fixed_bitrate_t{.bits_per_second = lhdcV5QualityModeBitRate(quality_mode)};
+}
+
+static constexpr A2dpCodecQualityLevelEntry kLhdcV5QualityLevels[] = {
+        {.id = "high_1", .name = "High 1", .quality_mode = A2DP_LHDC_QUALITY_HIGH1, .rank = 0},
+        {.id = "high", .name = "High", .quality_mode = A2DP_LHDC_QUALITY_HIGH, .rank = 1},
+        {.id = "mid", .name = "Mid", .quality_mode = A2DP_LHDC_QUALITY_MID, .rank = 2},
+        {.id = "low", .name = "Low", .quality_mode = A2DP_LHDC_QUALITY_LOW, .rank = 3},
+        {.id = "low_4", .name = "Low 4", .quality_mode = A2DP_LHDC_QUALITY_LOW4, .rank = 4},
+        {.id = "low_3", .name = "Low 3", .quality_mode = A2DP_LHDC_QUALITY_LOW3, .rank = 5},
+        {.id = "low_2", .name = "Low 2", .quality_mode = A2DP_LHDC_QUALITY_LOW2, .rank = 6},
+        {.id = "low_1", .name = "Low 1", .quality_mode = A2DP_LHDC_QUALITY_LOW1, .rank = 7},
+        {.id = "low_0", .name = "Low 0", .quality_mode = A2DP_LHDC_QUALITY_LOW0, .rank = 8},
+        {.id = "best_effort",
+         .name = "Best effort",
+         .quality_mode = A2DP_LHDC_QUALITY_ABR,
+         .rank = 9},
+};
+static_assert(A2DP_QualityLevelEntriesAreDistinct(kLhdcV5QualityLevels));
+
+btav_a2dp_codec_quality_t A2dpCodecConfigLhdcV5Source::getQuality() const {
+  std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
+  tA2DP_LHDCV5_CIE config;
+  if (A2DP_ParseInfoLhdcV5(&config, ota_codec_config_.data(), false) != A2DP_SUCCESS) {
+    return {};
+  }
+  std::optional<LhdcV5QualityModeRange> range = lhdcV5QualityModeRange(config);
+  if (!range) {
+    return {};
+  }
+  return A2DP_BuildCodecQuality(kLhdcV5QualityLevels,
+                                lhdcV5RunningQualityMode(codec_config_.codec_specific_1),
+                                [&range](const A2dpCodecQualityLevelEntry& entry)
+                                        -> std::optional<btav_a2dp_codec_quality_level_t> {
+                                  uint8_t quality_mode = static_cast<uint8_t>(entry.quality_mode);
+                                  if (!range->allows(quality_mode)) {
+                                    return std::nullopt;
+                                  }
+                                  return entry.toLevel(A2DP_LHDC_QUALITY_MAGIC_NUM | quality_mode,
+                                                       lhdcV5QualityLevelBitrate(quality_mode));
+                                });
+}
+
 static std::string lhdcV5_sampleRate_toString(uint8_t value) {
   switch ((int)value) {
     case A2DP_LHDCV5_SAMPLING_FREQ_44100:
@@ -1410,7 +1508,6 @@ tA2DP_STATUS A2dpCodecConfigLhdcV5Base::setCodecConfig(const uint8_t* p_peer_cod
   bool hasFeature = false;
   bool hasUserSet = false;
   uint8_t qualityMode = 0;
-  uint8_t bitRateQmode = 0;
 
   const tA2DP_LHDCV5_CIE* p_a2dp_lhdcv5_caps =
           (is_source_) ? &a2dp_lhdcv5_source_caps : &a2dp_lhdcv5_sink_caps;
@@ -1772,58 +1869,18 @@ tA2DP_STATUS A2dpCodecConfigLhdcV5Base::setCodecConfig(const uint8_t* p_peer_cod
   //
   // non-ABR qualityMode re-adjusting
   if (qualityMode != A2DP_LHDC_QUALITY_ABR) {
-    // get corresponding quality mode of the max target bit rate
-    if (!A2DP_MaxBitRatetoQualityLevelLhdcV5(&bitRateQmode, result_config_cie.maxTargetBitrate)) {
-      log::error("get quality mode from maxTargetBitrate error");
+    std::optional<LhdcV5QualityModeRange> range = lhdcV5QualityModeRange(result_config_cie);
+    if (!range) {
+      log::error("get quality mode range from target bit rates error");
       status = AVDTP_UNSUPPORTED_CONFIGURATION;
       goto fail;
     }
-    // downgrade audio quality according to the max target bit rate
-    if (qualityMode > bitRateQmode) {
+    uint8_t adjustedQualityMode = std::clamp(qualityMode, range->lowest, range->highest);
+    if (adjustedQualityMode != qualityMode) {
       codec_user_config_.codec_specific_1 &= ~(A2DP_LHDC_VENDOR_CMD_MASK | A2DP_LHDC_QUALITY_MASK);
-      codec_user_config_.codec_specific_1 |= (A2DP_LHDC_QUALITY_MAGIC_NUM | bitRateQmode);
-      qualityMode = bitRateQmode;
-      log::debug("downgrade quality mode to 0x{:02x}", qualityMode);
-    }
-
-    // get corresponding quality mode of the min target bit rate
-    if (!A2DP_MinBitRatetoQualityLevelLhdcV5(&bitRateQmode, result_config_cie.minTargetBitrate)) {
-      log::debug("get quality mode from minTargetBitrate error");
-      status = AVDTP_UNSUPPORTED_CONFIGURATION;
-      goto fail;
-    }
-    // upgrade audio quality according to the min target bit rate
-    if (qualityMode < bitRateQmode) {
-      codec_user_config_.codec_specific_1 &= ~(A2DP_LHDC_VENDOR_CMD_MASK | A2DP_LHDC_QUALITY_MASK);
-      codec_user_config_.codec_specific_1 |= (A2DP_LHDC_QUALITY_MAGIC_NUM | bitRateQmode);
-      qualityMode = bitRateQmode;
-      log::debug("upgrade quality mode to 0x{:02x}", qualityMode);
-    }
-
-    // rule: if (sample rate >= 96KHz) fixed bitrate must be at least 256kbps(LOW3),
-    if (result_config_cie.sampleRate == A2DP_LHDCV5_SAMPLING_FREQ_96000 ||
-        result_config_cie.sampleRate == A2DP_LHDCV5_SAMPLING_FREQ_192000) {
-      if (qualityMode < A2DP_LHDC_QUALITY_LOW3) {
-        codec_user_config_.codec_specific_1 &=
-                ~(A2DP_LHDC_VENDOR_CMD_MASK | A2DP_LHDC_QUALITY_MASK);
-        codec_user_config_.codec_specific_1 |=
-                (A2DP_LHDC_QUALITY_MAGIC_NUM | A2DP_LHDC_QUALITY_LOW3);
-        qualityMode = A2DP_LHDC_QUALITY_LOW3;
-        log::debug("upgrade quality mode to 0x{:02x} due to higher sample rates", qualityMode);
-      }
-    }
-
-    // rule: if (sample rate <= 48KHz) fixed bitrate must be at most 900kbps(HIGH),
-    if (result_config_cie.sampleRate == A2DP_LHDCV5_SAMPLING_FREQ_44100 ||
-        result_config_cie.sampleRate == A2DP_LHDCV5_SAMPLING_FREQ_48000) {
-      if (qualityMode >= A2DP_LHDC_QUALITY_HIGH1 && qualityMode != A2DP_LHDC_QUALITY_ABR) {
-        codec_user_config_.codec_specific_1 &=
-                ~(A2DP_LHDC_VENDOR_CMD_MASK | A2DP_LHDC_QUALITY_MASK);
-        codec_user_config_.codec_specific_1 =
-                (A2DP_LHDC_QUALITY_MAGIC_NUM | A2DP_LHDC_QUALITY_HIGH);
-        qualityMode = A2DP_LHDC_QUALITY_HIGH;
-        log::debug("downgrade quality mode to 0x{:02x} due to lower sample rates", qualityMode);
-      }
+      codec_user_config_.codec_specific_1 |= (A2DP_LHDC_QUALITY_MAGIC_NUM | adjustedQualityMode);
+      log::debug("adjust quality mode from 0x{:02x} to 0x{:02x}", qualityMode, adjustedQualityMode);
+      qualityMode = adjustedQualityMode;
     }
   }
 

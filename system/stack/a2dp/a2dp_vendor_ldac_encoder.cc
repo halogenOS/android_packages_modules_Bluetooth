@@ -216,16 +216,10 @@ static void a2dp_vendor_ldac_encoder_update(A2dpCodecConfig* a2dp_codec_config,
 
   // Set the quality mode index
   int old_quality_mode_index = p_encoder_params->quality_mode_index;
-  if (codec_config.codec_specific_1 != 0) {
-    p_encoder_params->quality_mode_index = codec_config.codec_specific_1 % 10;
-    log::info("setting quality mode to {}",
-              quality_mode_index_to_name(p_encoder_params->quality_mode_index));
-  } else {
-    p_encoder_params->quality_mode_index = osi_property_get_int32(
-            "persist.bluetooth.a2dp_ldac.default_quality_mode", A2DP_LDAC_QUALITY_ABR);
-    log::info("setting quality mode to default {}",
-              quality_mode_index_to_name(p_encoder_params->quality_mode_index));
-  }
+  p_encoder_params->quality_mode_index =
+          a2dp_vendor_ldac_running_quality_mode(codec_config.codec_specific_1);
+  log::info("setting quality mode to {}",
+            quality_mode_index_to_name(p_encoder_params->quality_mode_index));
 
   int ldac_eqmid = LDAC_ABR_MODE_EQMID;
   if (p_encoder_params->quality_mode_index == A2DP_LDAC_QUALITY_ABR) {
@@ -560,6 +554,14 @@ static std::string quality_mode_index_to_name(int quality_mode_index) {
     default:
       return "Unknown";
   }
+}
+
+int a2dp_vendor_ldac_running_quality_mode(int64_t codec_specific_1) {
+  if (std::optional<int> quality_mode_index = A2DP_LdacQualityModeOf(codec_specific_1)) {
+    return *quality_mode_index;
+  }
+  return osi_property_get_int32("persist.bluetooth.a2dp_ldac.default_quality_mode",
+                                A2DP_LDAC_QUALITY_ABR);
 }
 
 void a2dp_vendor_ldac_set_transmit_queue_length(size_t transmit_queue_length) {
