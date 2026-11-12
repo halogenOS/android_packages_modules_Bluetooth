@@ -852,7 +852,7 @@ public class A2dpService extends ConnectableProfile {
         }
     }
 
-    void onCodecConfigChangedFromNative(BluetoothDevice device, BluetoothCodecStatus codecStatus) {
+    void onCodecConfigChangedFromNative(BluetoothDevice device, CodecStatusReport report) {
         if (!isAvailable()) {
             Log.w(TAG, "onCodecConfigChangedFromNative(): service is not available");
             return;
@@ -860,7 +860,7 @@ public class A2dpService extends ConnectableProfile {
         synchronized (mStateMachines) {
             A2dpStateMachine sm = mStateMachines.get(requireNonNull(device));
             if (sm != null) {
-                sm.sendMessage(A2dpStateMachine.MESSAGE_CODEC_CONFIG_CHANGED, codecStatus);
+                sm.sendMessage(A2dpStateMachine.MESSAGE_CODEC_CONFIG_CHANGED, report);
             } else {
                 Log.e(TAG, "onCodecConfigChangedFromNative(" + device + "): no state machine");
             }

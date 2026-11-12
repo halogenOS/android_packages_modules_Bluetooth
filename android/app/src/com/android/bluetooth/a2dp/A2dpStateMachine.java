@@ -103,6 +103,7 @@ final class A2dpStateMachine extends StateMachine {
     private int mConnectionState = STATE_DISCONNECTED;
     private int mLastConnectionState = -1;
     private BluetoothCodecStatus mCodecStatus;
+    private List<CodecQualityLevel> mQualityLevels = List.of();
 
     // Disconnection reason from BluetoothStatusCodes.
     private int mReason = 0;
@@ -219,7 +220,7 @@ final class A2dpStateMachine extends StateMachine {
                         Log.w(TAG, "Disconnected: DISCONNECT ignored: " + mDevice);
                 case MESSAGE_CONNECTION_STATE_CHANGED -> processConnectionEvent(message.arg1);
                 case MESSAGE_CODEC_CONFIG_CHANGED ->
-                        processCodecConfigEvent((BluetoothCodecStatus) message.obj);
+                        processCodecConfigEvent((CodecStatusReport) message.obj);
                 default -> {
                     return NOT_HANDLED;
                 }
@@ -343,7 +344,7 @@ final class A2dpStateMachine extends StateMachine {
                     processConnectionEvent(message.arg1);
                 }
                 case MESSAGE_CODEC_CONFIG_CHANGED ->
-                        processCodecConfigEvent((BluetoothCodecStatus) message.obj);
+                        processCodecConfigEvent((CodecStatusReport) message.obj);
                 default -> {
                     Log.e(TAG, "Connecting: ignoring event: " + messageWhatToString(message.what));
                     return NOT_HANDLED;
@@ -418,7 +419,7 @@ final class A2dpStateMachine extends StateMachine {
                 }
                 case MESSAGE_CONNECTION_STATE_CHANGED -> processConnectionEvent(message.arg1);
                 case MESSAGE_CODEC_CONFIG_CHANGED ->
-                        processCodecConfigEvent((BluetoothCodecStatus) message.obj);
+                        processCodecConfigEvent((CodecStatusReport) message.obj);
                 default -> {
                     Log.e(TAG, "Disconnecting: ignoring " + messageWhatToString(message.what));
                     return NOT_HANDLED;
@@ -520,7 +521,7 @@ final class A2dpStateMachine extends StateMachine {
                 case MESSAGE_CONNECTION_STATE_CHANGED -> processConnectionEvent(message.arg1);
                 case MESSAGE_AUDIO_STATE_CHANGED -> processAudioStateEvent(message.arg1);
                 case MESSAGE_CODEC_CONFIG_CHANGED ->
-                        processCodecConfigEvent((BluetoothCodecStatus) message.obj);
+                        processCodecConfigEvent((CodecStatusReport) message.obj);
                 case MESSAGE_AUDIO_DELAY_REPORTED -> {}
                 default -> {
                     Log.e(TAG, "Connected: ignoring event: " + messageWhatToString(message.what));
@@ -617,7 +618,8 @@ final class A2dpStateMachine extends StateMachine {
 
     // NOTE: This event is processed in any state
     @VisibleForTesting
-    void processCodecConfigEvent(BluetoothCodecStatus newCodecStatus) {
+    void processCodecConfigEvent(CodecStatusReport report) {
+        BluetoothCodecStatus newCodecStatus = report.getCodecStatus();
         BluetoothCodecConfig prevCodecConfig = null;
         BluetoothCodecStatus prevCodecStatus = mCodecStatus;
 
@@ -626,6 +628,7 @@ final class A2dpStateMachine extends StateMachine {
                 prevCodecConfig = mCodecStatus.getCodecConfig();
             }
             mCodecStatus = newCodecStatus;
+            mQualityLevels = report.getQualityLevels();
         }
 
         // The following is a large enough debug operation such that we want to guard it was an
@@ -805,6 +808,10 @@ final class A2dpStateMachine extends StateMachine {
                 ProfileService.println(sb, "  mCodecsSelectableCapabilities:");
                 for (BluetoothCodecConfig config : mCodecStatus.getCodecsSelectableCapabilities()) {
                     ProfileService.println(sb, "    " + config);
+                }
+                ProfileService.println(sb, "  mQualityLevels:");
+                for (CodecQualityLevel level : mQualityLevels) {
+                    ProfileService.println(sb, "    " + level);
                 }
             }
         }

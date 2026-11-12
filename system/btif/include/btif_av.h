@@ -47,9 +47,11 @@ typedef void (*btav_audio_state_sink_callback)(const RawAddress& bd_addr, btav_a
 
 /** Callback for audio configuration change.
  *  Used only for the A2DP Source interface.
+ *  quality: quality of the codec in codec_config
  */
 typedef void (*btav_audio_source_config_callback)(
         const RawAddress& bd_addr, btav_a2dp_codec_config_t codec_config,
+        btav_a2dp_codec_quality_t quality,
         std::vector<btav_a2dp_codec_config_t> codecs_local_capabilities,
         std::vector<btav_a2dp_codec_config_t> codecs_selectable_capabilities);
 
@@ -242,12 +244,14 @@ bool btif_av_peer_prefers_mandatory_codec(const RawAddress& peer_address,
  *
  * @param peer_address the address of the peer to report
  * @param codec_config the codec config to report
+ * @param quality the quality of the codec in codec_config
  * @param codecs_local_capabilities the codecs local capabilities to report
  * @param codecs_selectable_capabilities the codecs selectable capabilities
  * to report
  */
 void btif_av_report_source_codec_state(
         const RawAddress& peer_address, const btav_a2dp_codec_config_t& codec_config,
+        const btav_a2dp_codec_quality_t& quality,
         const std::vector<btav_a2dp_codec_config_t>& codecs_local_capabilities,
         const std::vector<btav_a2dp_codec_config_t>& codecs_selectable_capabilities);
 

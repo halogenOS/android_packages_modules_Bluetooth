@@ -3074,12 +3074,13 @@ static void btif_report_audio_delay(const RawAddress& peer_address, int delay) {
 
 void btif_av_report_source_codec_state(
         const RawAddress& peer_address, const btav_a2dp_codec_config_t& codec_config,
+        const btav_a2dp_codec_quality_t& quality,
         const std::vector<btav_a2dp_codec_config_t>& codecs_local_capabilities,
         const std::vector<btav_a2dp_codec_config_t>& codecs_selectable_capabilities) {
   log::debug("peer={}", peer_address);
   if (btif_av_source.Enabled()) {
     do_in_jni_thread(base::BindOnce(btif_av_source.Callbacks()->audio_config_cb, peer_address,
-                                    codec_config, codecs_local_capabilities,
+                                    codec_config, quality, codecs_local_capabilities,
                                     codecs_selectable_capabilities));
   }
 }

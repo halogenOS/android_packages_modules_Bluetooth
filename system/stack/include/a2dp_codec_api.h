@@ -423,14 +423,15 @@ public:
 
   // Gets the current codec configuration and the capabilities of
   // all configured codecs.
-  // The current codec configuration is stored in |p_codec_config|.
+  // The current codec configuration is stored in |p_codec_config|,
+  // and the quality of the current codec in |p_quality|.
   // Local device's codecs capabilities are stored in
   // |p_codecs_local_capabilities|.
   // The codecs capabilities that can be used between the local device
   // and the remote device are stored in |p_codecs_selectable_capabilities|.
   // Returns true on success, otherwise false.
   bool getCodecConfigAndCapabilities(
-          btav_a2dp_codec_config_t* p_codec_config,
+          btav_a2dp_codec_config_t* p_codec_config, btav_a2dp_codec_quality_t* p_quality,
           std::vector<btav_a2dp_codec_config_t>* p_codecs_local_capabilities,
           std::vector<btav_a2dp_codec_config_t>* p_codecs_selectable_capabilities);
 

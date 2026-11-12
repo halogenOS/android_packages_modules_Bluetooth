@@ -296,10 +296,11 @@ std::vector<std::function<void(FuzzedDataProvider*)>> a2dp_codec_operations = {
           }
 
           // Return objects
+          btav_a2dp_codec_quality_t quality;
           std::vector<btav_a2dp_codec_config_t> codecs_local_capabilities;
           std::vector<btav_a2dp_codec_config_t> codecs_selectable_capabilities;
           btav_a2dp_codec_config_t codec_config;
-          codecs->getCodecConfigAndCapabilities(&codec_config, &codecs_local_capabilities,
+          codecs->getCodecConfigAndCapabilities(&codec_config, &quality, &codecs_local_capabilities,
                                                 &codecs_selectable_capabilities);
         },
 

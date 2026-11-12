@@ -133,7 +133,7 @@ tA2DP_STATUS A2dpCodecConfig::setCodecUserConfig(
   return AVDTP_UNSUPPORTED_CONFIGURATION;
 }
 bool A2dpCodecs::getCodecConfigAndCapabilities(
-        btav_a2dp_codec_config_t* /* p_codec_config */,
+        btav_a2dp_codec_config_t* /* p_codec_config */, btav_a2dp_codec_quality_t* /* p_quality */,
         std::vector<btav_a2dp_codec_config_t>* /* p_codecs_local_capabilities */,
         std::vector<btav_a2dp_codec_config_t>* /* p_codecs_selectable_capabilities */) {
   inc_func_call_count(__func__);

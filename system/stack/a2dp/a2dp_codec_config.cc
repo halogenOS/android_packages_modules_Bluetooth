@@ -1026,17 +1026,19 @@ bool A2dpCodecs::setPeerSourceCodecCapabilities(const uint8_t* p_peer_codec_capa
 }
 
 bool A2dpCodecs::getCodecConfigAndCapabilities(
-        btav_a2dp_codec_config_t* p_codec_config,
+        btav_a2dp_codec_config_t* p_codec_config, btav_a2dp_codec_quality_t* p_quality,
         std::vector<btav_a2dp_codec_config_t>* p_codecs_local_capabilities,
         std::vector<btav_a2dp_codec_config_t>* p_codecs_selectable_capabilities) {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
 
   if (current_codec_config_ != nullptr) {
     *p_codec_config = current_codec_config_->getCodecConfig();
+    *p_quality = current_codec_config_->getQuality();
   } else {
     btav_a2dp_codec_config_t codec_config;
     memset(&codec_config, 0, sizeof(codec_config));
     *p_codec_config = codec_config;
+    *p_quality = {};
   }
 
   std::vector<btav_a2dp_codec_config_t> codecs_capabilities;

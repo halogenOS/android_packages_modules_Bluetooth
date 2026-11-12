@@ -50,15 +50,19 @@ class A2dpNativeCallback(adapterService: AdapterService, private val a2dpService
     fun onCodecConfigChanged(
         address: ByteArray,
         newCodecConfig: BluetoothCodecConfig,
+        qualityLevels: Array<CodecQualityLevel>,
         codecsLocalCapabilities: Array<BluetoothCodecConfig>,
         codecsSelectableCapabilities: Array<BluetoothCodecConfig>,
     ) {
         a2dpService.onCodecConfigChangedFromNative(
             getDevice(address),
-            BluetoothCodecStatus(
-                newCodecConfig,
-                codecsLocalCapabilities.toList(),
-                codecsSelectableCapabilities.toList(),
+            CodecStatusReport(
+                BluetoothCodecStatus(
+                    newCodecConfig,
+                    codecsLocalCapabilities.toList(),
+                    codecsSelectableCapabilities.toList(),
+                ),
+                qualityLevels.toList(),
             ),
         )
     }

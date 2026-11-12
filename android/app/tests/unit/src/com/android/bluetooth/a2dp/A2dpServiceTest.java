@@ -1013,7 +1013,8 @@ public class A2dpServiceTest {
 
     private void generateCodecMessageFromNative(
             BluetoothDevice device, BluetoothCodecStatus codecStatus) {
-        mA2dpService.onCodecConfigChangedFromNative(device, codecStatus);
+        mA2dpService.onCodecConfigChangedFromNative(
+                device, new CodecStatusReport(codecStatus, List.of()));
         dispatchAtLeastOneMessage();
         verifyIntentSent(
                 hasAction(BluetoothA2dp.ACTION_CODEC_CONFIG_CHANGED),
@@ -1023,7 +1024,8 @@ public class A2dpServiceTest {
 
     private void generateUnexpectedCodecMessageFromNative(
             BluetoothDevice device, BluetoothCodecStatus codecStatus) {
-        mA2dpService.onCodecConfigChangedFromNative(device, codecStatus);
+        mA2dpService.onCodecConfigChangedFromNative(
+                device, new CodecStatusReport(codecStatus, List.of()));
         // Verify the codec status broadcast
         mInOrder.verify(mAdapterService, timeout(TIMEOUT.toMillis()).times(0))
                 .sendBroadcast(any(), any(), any());

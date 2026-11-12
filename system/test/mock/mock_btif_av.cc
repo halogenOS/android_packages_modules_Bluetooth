@@ -194,11 +194,13 @@ bool btif_av_peer_supports_3mbps(const RawAddress& peer_address, const A2dpType 
 }
 void btif_av_report_source_codec_state(
         const RawAddress& peer_address, const btav_a2dp_codec_config_t& codec_config,
+        const btav_a2dp_codec_quality_t& quality,
         const std::vector<btav_a2dp_codec_config_t>& codecs_local_capabilities,
         const std::vector<btav_a2dp_codec_config_t>& codecs_selectable_capabilities) {
   inc_func_call_count(__func__);
-  test::mock::btif_av::btif_av_report_source_codec_state(
-          peer_address, codec_config, codecs_local_capabilities, codecs_selectable_capabilities);
+  test::mock::btif_av::btif_av_report_source_codec_state(peer_address, codec_config, quality,
+                                                         codecs_local_capabilities,
+                                                         codecs_selectable_capabilities);
 }
 void btif_av_set_audio_delay(const RawAddress& peer_address, uint16_t delay,
                              const A2dpType local_a2dp_type) {

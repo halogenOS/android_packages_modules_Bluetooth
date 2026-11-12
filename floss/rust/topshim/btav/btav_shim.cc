@@ -264,7 +264,10 @@ static void connection_state_cb(const RawAddress& addr, btav_connection_state_t 
 static void audio_state_cb(const RawAddress& addr, btav_audio_state_t state) {
   rusty::audio_state_callback(addr, state);
 }
+// Floss ignores the codec quality, because the Rust codec config callback does not have a
+// parameter for it.
 static void audio_config_cb(const RawAddress& addr, btav_a2dp_codec_config_t codec_config,
+                            btav_a2dp_codec_quality_t /* quality */,
                             std::vector<btav_a2dp_codec_config_t> codecs_local_capabilities,
                             std::vector<btav_a2dp_codec_config_t> codecs_selectable_capabilities) {
   A2dpCodecConfig cfg = to_rust_codec_config(codec_config);

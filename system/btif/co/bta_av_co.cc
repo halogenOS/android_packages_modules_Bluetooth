@@ -964,6 +964,7 @@ bool BtaAvCo::ReportSourceCodecState(BtaAvCoPeer* p_peer) {
           .codec_specific_3 = 0,
           .codec_specific_4 = 0,
   };
+  btav_a2dp_codec_quality_t quality;
   std::vector<btav_a2dp_codec_config_t> codecs_local_capabilities;
   std::vector<btav_a2dp_codec_config_t> codecs_selectable_capabilities;
 
@@ -973,7 +974,7 @@ bool BtaAvCo::ReportSourceCodecState(BtaAvCoPeer* p_peer) {
     log::error("Peer codecs is set to null");
     return false;
   }
-  if (!codecs->getCodecConfigAndCapabilities(&codec_config, &codecs_local_capabilities,
+  if (!codecs->getCodecConfigAndCapabilities(&codec_config, &quality, &codecs_local_capabilities,
                                              &codecs_selectable_capabilities)) {
     log::warn(
             "Peer {} : error reporting audio source codec state: cannot get codec "
@@ -982,7 +983,7 @@ bool BtaAvCo::ReportSourceCodecState(BtaAvCoPeer* p_peer) {
     return false;
   }
   log::info("peer {} codec_config={}", p_peer->addr, codec_config.ToString());
-  btif_av_report_source_codec_state(p_peer->addr, codec_config, codecs_local_capabilities,
+  btif_av_report_source_codec_state(p_peer->addr, codec_config, quality, codecs_local_capabilities,
                                     codecs_selectable_capabilities);
   return true;
 }

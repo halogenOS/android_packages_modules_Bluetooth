@@ -284,23 +284,28 @@ extern struct btif_av_peer_supports_3mbps btif_av_peer_supports_3mbps;
 
 // Name: btif_av_report_source_codec_state
 // Params: const RawAddress& peer_address, const btav_a2dp_codec_config_t&
-// codec_config, const std::vector<btav_a2dp_codec_config_t>&
+// codec_config, const btav_a2dp_codec_quality_t&
+// quality, const std::vector<btav_a2dp_codec_config_t>&
 // codecs_local_capabilities, const std::vector<btav_a2dp_codec_config_t>&
 // codecs_selectable_capabilities Return: void
 struct btif_av_report_source_codec_state {
   std::function<void(const RawAddress& peer_address, const btav_a2dp_codec_config_t& codec_config,
+                     const btav_a2dp_codec_quality_t& quality,
                      const std::vector<btav_a2dp_codec_config_t>& codecs_local_capabilities,
                      const std::vector<btav_a2dp_codec_config_t>& codecs_selectable_capabilities)>
           body{[](const RawAddress& /* peer_address */,
                   const btav_a2dp_codec_config_t& /* codec_config */,
+                  const btav_a2dp_codec_quality_t& /* quality */,
                   const std::vector<btav_a2dp_codec_config_t>&
                   /* codecs_local_capabilities */,
                   const std::vector<btav_a2dp_codec_config_t>&
                   /* codecs_selectable_capabilities */) {}};
   void operator()(const RawAddress& peer_address, const btav_a2dp_codec_config_t& codec_config,
+                  const btav_a2dp_codec_quality_t& quality,
                   const std::vector<btav_a2dp_codec_config_t>& codecs_local_capabilities,
                   const std::vector<btav_a2dp_codec_config_t>& codecs_selectable_capabilities) {
-    body(peer_address, codec_config, codecs_local_capabilities, codecs_selectable_capabilities);
+    body(peer_address, codec_config, quality, codecs_local_capabilities,
+         codecs_selectable_capabilities);
   }
 };
 extern struct btif_av_report_source_codec_state btif_av_report_source_codec_state;
