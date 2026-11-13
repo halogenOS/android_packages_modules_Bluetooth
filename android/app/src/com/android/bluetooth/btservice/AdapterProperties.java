@@ -100,6 +100,7 @@ public class AdapterProperties {
 
     private volatile int mConnectionState = BluetoothAdapter.STATE_DISCONNECTED;
     private int mMaxConnectedAudioDevices = 1;
+    private boolean mA2dpOffloadSupported = false;
     private boolean mA2dpOffloadEnabled = false;
 
     private final AdapterService mService;
@@ -187,8 +188,9 @@ public class AdapterProperties {
                         + (", propertyOverlaid=" + propertyOverlaidMaxConnectedAudioDevices)
                         + (", finalValue=" + mMaxConnectedAudioDevices));
 
+        mA2dpOffloadSupported = SystemProperties.getBoolean(A2DP_OFFLOAD_SUPPORTED_PROPERTY, false);
         mA2dpOffloadEnabled =
-                SystemProperties.getBoolean(A2DP_OFFLOAD_SUPPORTED_PROPERTY, false)
+                mA2dpOffloadSupported
                         && !SystemProperties.getBoolean(A2DP_OFFLOAD_DISABLED_PROPERTY, false);
 
         invalidateBluetoothCaches();
@@ -320,6 +322,10 @@ public class AdapterProperties {
 
     int getMaxConnectedAudioDevices() {
         return mMaxConnectedAudioDevices;
+    }
+
+    boolean isA2dpOffloadSupported() {
+        return mA2dpOffloadSupported;
     }
 
     boolean isA2dpOffloadEnabled() {

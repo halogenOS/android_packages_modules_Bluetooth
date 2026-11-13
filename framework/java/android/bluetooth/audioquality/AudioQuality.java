@@ -22,7 +22,8 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Audio quality of the A2DP codec a headset uses: the levels of the codec and the one it runs at.
+ * Audio quality of the A2DP codec used by a headset: the levels of the codec, the one it runs at,
+ * and which codecs are encoded in hardware offload by the phone.
  */
 @Hide
 @SystemApi
@@ -31,6 +32,7 @@ public final class AudioQuality implements Parcelable {
     private final @NonNull BluetoothCodecType mCodecType;
     private final @NonNull List<AudioQualityLevel> mLevels;
     private final @Nullable String mCurrentLevelId;
+    private final @NonNull A2dpHardwareOffload mHardwareOffload;
 
     /**
      * @param codecType the codec the headset uses
@@ -38,22 +40,26 @@ public final class AudioQuality implements Parcelable {
      *     one that favours the connection most
      * @param currentLevelId id of the level the codec runs at, or null while the codec runs at a
      *     setting that none of its levels selects
+     * @param hardwareOffload which codecs are encoded in hardware offload by the phone
      */
     @Hide
     public AudioQuality(
             @NonNull BluetoothCodecType codecType,
             @NonNull List<AudioQualityLevel> levels,
-            @Nullable String currentLevelId) {
+            @Nullable String currentLevelId,
+            @NonNull A2dpHardwareOffload hardwareOffload) {
         mCodecType = codecType;
         mLevels = List.copyOf(levels);
         mCurrentLevelId = currentLevelId;
+        mHardwareOffload = hardwareOffload;
     }
 
     private AudioQuality(@NonNull Parcel in) {
         this(
                 BluetoothCodecType.createFromParcel(in),
                 in.createTypedArrayList(AudioQualityLevel.CREATOR),
-                in.readString());
+                in.readString(),
+                A2dpHardwareOffload.CREATOR.createFromParcel(in));
     }
 
     /** Returns the codec the headset uses. */
@@ -81,17 +87,27 @@ public final class AudioQuality implements Parcelable {
         return mCurrentLevelId;
     }
 
+    /**
+     * Returns which codecs are encoded in hardware offload by the phone. The choice applies to
+     * every headset.
+     */
+    @RequiresNoPermission
+    public @NonNull A2dpHardwareOffload getHardwareOffload() {
+        return mHardwareOffload;
+    }
+
     @Override
     public boolean equals(@Nullable Object o) {
         return o instanceof AudioQuality other
                 && mCodecType.equals(other.mCodecType)
                 && mLevels.equals(other.mLevels)
-                && Objects.equals(mCurrentLevelId, other.mCurrentLevelId);
+                && Objects.equals(mCurrentLevelId, other.mCurrentLevelId)
+                && mHardwareOffload.equals(other.mHardwareOffload);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(mCodecType, mLevels, mCurrentLevelId);
+        return Objects.hash(mCodecType, mLevels, mCurrentLevelId, mHardwareOffload);
     }
 
     @Override
@@ -104,6 +120,7 @@ public final class AudioQuality implements Parcelable {
         mCodecType.writeToParcel(out, flags);
         out.writeTypedList(mLevels);
         BluetoothUtils.writeStringToParcel(out, mCurrentLevelId);
+        mHardwareOffload.writeToParcel(out, flags);
     }
 
     public static final @NonNull Creator<AudioQuality> CREATOR =

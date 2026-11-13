@@ -154,7 +154,10 @@ public class A2dpService extends ConnectableProfile {
                 new CodecOffloadChoice(
                         storage,
                         mNativeInterface,
-                        Arrays.asList(mA2dpCodecConfig.codecConfigOffloading()));
+                        // A device without A2DP offload support lists no offloadable codec.
+                        getAdapterService().isA2dpOffloadSupported()
+                                ? Arrays.asList(mA2dpCodecConfig.codecConfigOffloading())
+                                : List.of());
 
         mNativeInterface.init(
                 mMaxConnectedAudioDevices,
@@ -723,9 +726,32 @@ public class A2dpService extends ConnectableProfile {
         return mA2dpCodecConfig.requestQualityLevel(device, codecStatus, level);
     }
 
-    /** Returns the choice of the codecs encoded in hardware offload. */
+    /** Returns the object that stores which codecs are encoded in hardware offload. */
     public CodecOffloadChoice getCodecOffloadChoice() {
         return mCodecOffloadChoice;
+    }
+
+    /**
+     * Chooses for every device whether the native stack offloads {@code codecType}. The audio
+     * framework then reads the codec of the active device again, so audio policy plays a codec
+     * encoded in software through the software A2DP output and an offloaded codec through the
+     * offload output.
+     *
+     * @return false when the device cannot offload {@code codecType}
+     */
+    public boolean setCodecOffloaded(BluetoothCodecType codecType, boolean offloaded) {
+        if (!mCodecOffloadChoice.setOffloaded(codecType, offloaded)) {
+            return false;
+        }
+        synchronized (mStateMachines) {
+            if (mActiveDevice != null) {
+                mAudioManager.handleBluetoothActiveDeviceChanged(
+                        mActiveDevice,
+                        mActiveDevice,
+                        BluetoothProfileConnectionInfo.createA2dpInfo(false, -1));
+            }
+        }
+        return true;
     }
 
     /** Registers a listener for the codec status of each connected device. */

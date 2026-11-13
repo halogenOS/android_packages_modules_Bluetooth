@@ -20,6 +20,7 @@ import android.annotation.Nullable;
 import android.annotation.RequiresPermission;
 import android.annotation.SystemApi;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothCodecType;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothStatusCodes;
 import android.bluetooth.annotations.RequiresBluetoothConnectPermission;
@@ -35,7 +36,8 @@ import java.util.concurrent.Executor;
 
 /**
  * Lists and sets the audio quality levels of the A2DP codec a headset uses. The Bluetooth stack
- * stores the level set for each headset and codec, and sets it again on every connection.
+ * stores the level set for each headset and codec, and sets it again on every connection. It also
+ * chooses which codecs are encoded in hardware offload by the phone, for every headset.
  *
  * <p>Get an instance with {@link Context#getSystemService(Class)}. It is null on a device without
  * Bluetooth.
@@ -52,9 +54,10 @@ public final class AudioQualityManager {
     /** Receives the audio quality of a headset. */
     public interface Collector {
         /**
-         * Receives the audio quality of the headset: its codec, the levels of the codec and the
-         * level it runs at. It is null while the headset does not have an A2DP codec status, and
-         * while Bluetooth is off.
+         * Receives the audio quality of the headset: the codec used by the headset, the levels of
+         * that codec, the level it runs at, and which codecs are encoded in hardware offload by the
+         * phone. It is null while the headset does not have an A2DP codec status, and while
+         * Bluetooth is off.
          */
         void emit(@Nullable AudioQuality quality);
     }
@@ -73,6 +76,20 @@ public final class AudioQualityManager {
                 BluetoothStatusCodes.ERROR_UNKNOWN,
             })
     public @interface SetLevelStatus {}
+
+    @Hide
+    @Retention(RetentionPolicy.SOURCE)
+    @IntDef(
+            value = {
+                BluetoothStatusCodes.SUCCESS,
+                BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED,
+                BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED,
+                BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION,
+                BluetoothStatusCodes.ERROR_PROFILE_SERVICE_NOT_BOUND,
+                BluetoothStatusCodes.ERROR_BAD_PARAMETERS,
+                BluetoothStatusCodes.ERROR_UNKNOWN,
+            })
+    public @interface SetCodecOffloadedStatus {}
 
     private final BluetoothAdapter mAdapter;
     private final AttributionSource mAttributionSource;
@@ -134,6 +151,39 @@ public final class AudioQualityManager {
         }
         try {
             return service.setLevel(device, levelId, mAttributionSource);
+        } catch (RemoteException e) {
+            logRemoteException(TAG, e);
+            return BluetoothStatusCodes.ERROR_UNKNOWN;
+        }
+    }
+
+    /**
+     * Chooses for every headset whether the phone encodes {@code codecType} in hardware offload or
+     * in software. The Bluetooth stack stores the choice, and a stream that plays with {@code
+     * codecType} restarts with the chosen encoder. On a device whose audio HAL reports codecs
+     * through provider info, the choice applies after the next start of Bluetooth. Collectors
+     * of every headset receive the quality with the new {@link AudioQuality#getHardwareOffload}.
+     *
+     * @param codecType one of the codecs {@link A2dpHardwareOffload#getOffloadableCodecTypes}
+     *     returns
+     * @param offloaded whether the phone encodes {@code codecType} in hardware offload
+     * @return {@link BluetoothStatusCodes#SUCCESS} once the choice is stored. It applies at once,
+     *     except while {@link A2dpHardwareOffload#isDisabled} is true. {@link
+     *     BluetoothStatusCodes#ERROR_BAD_PARAMETERS} when the phone cannot encode {@code codecType}
+     *     in hardware offload, and {@link BluetoothStatusCodes#ERROR_PROFILE_SERVICE_NOT_BOUND}
+     *     while the A2DP profile of the Bluetooth stack does not run
+     */
+    @RequiresBluetoothConnectPermission
+    @RequiresPermission(allOf = {BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED})
+    public @SetCodecOffloadedStatus int setCodecOffloaded(
+            @NonNull BluetoothCodecType codecType, boolean offloaded) {
+        requireNonNull(codecType);
+        IAudioQuality service = mAdapter.getAudioQuality();
+        if (service == null) {
+            return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED;
+        }
+        try {
+            return service.setCodecOffloaded(codecType, offloaded, mAttributionSource);
         } catch (RemoteException e) {
             logRemoteException(TAG, e);
             return BluetoothStatusCodes.ERROR_UNKNOWN;

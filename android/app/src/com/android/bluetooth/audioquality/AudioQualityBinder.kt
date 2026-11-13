@@ -8,6 +8,7 @@ package com.android.bluetooth.audioquality
 import android.Manifest.permission.BLUETOOTH_CONNECT
 import android.Manifest.permission.BLUETOOTH_PRIVILEGED
 import android.annotation.RequiresPermission
+import android.bluetooth.BluetoothCodecType
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.audioquality.AudioQuality
@@ -77,6 +78,21 @@ internal class AudioQualityBinder(private val context: Context, service: AudioQu
         }
 
     @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
+    override fun setCodecOffloaded(
+        codecType: BluetoothCodecType,
+        offloaded: Boolean,
+        source: AttributionSource,
+    ): Int =
+        when (checkCaller(source, "setCodecOffloaded")) {
+            CallerCheck.ALLOWED ->
+                service?.setCodecOffloaded(codecType, offloaded)?.toStatusCode()
+                    ?: BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED
+            CallerCheck.NOT_ALLOWED_FOR_USER -> BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED
+            CallerCheck.MISSING_CONNECT_PERMISSION ->
+                BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION
+        }
+
+    @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
     override fun getQualityFlow(
         device: BluetoothDevice,
         source: AttributionSource,
@@ -103,4 +119,12 @@ private fun SetLevelResult.toStatusCode(): Int =
                 CodecConfigRequestResult.NOT_CONNECTED ->
                     BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED
             }
+    }
+
+private fun SetCodecOffloadedResult.toStatusCode(): Int =
+    when (this) {
+        SetCodecOffloadedResult.APPLIED -> BluetoothStatusCodes.SUCCESS
+        SetCodecOffloadedResult.A2DP_NOT_RUNNING ->
+            BluetoothStatusCodes.ERROR_PROFILE_SERVICE_NOT_BOUND
+        SetCodecOffloadedResult.NOT_OFFLOADABLE -> BluetoothStatusCodes.ERROR_BAD_PARAMETERS
     }

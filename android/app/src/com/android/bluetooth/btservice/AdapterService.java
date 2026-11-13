@@ -4182,6 +4182,11 @@ public class AdapterService extends Service {
         return mAdapterProperties.isA2dpOffloadEnabled();
     }
 
+    /** Returns whether the device supports A2DP offload, also while the developer option is on. */
+    public boolean isA2dpOffloadSupported() {
+        return mAdapterProperties.isA2dpOffloadSupported();
+    }
+
     /** Register a bluetooth state callback */
     public void registerBluetoothStateCallback(Executor executor, BluetoothStateCallback callback) {
         mLocalCallbacks.put(callback, executor);

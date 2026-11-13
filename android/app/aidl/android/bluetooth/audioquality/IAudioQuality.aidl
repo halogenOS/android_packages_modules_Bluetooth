@@ -5,6 +5,7 @@
 
 package android.bluetooth.audioquality;
 
+import android.bluetooth.BluetoothCodecType;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.audioquality.AudioQuality;
 import android.bluetooth.audioquality.IAudioQualityFlow;
@@ -17,6 +18,8 @@ interface IAudioQuality {
     @nullable AudioQuality getQuality(in BluetoothDevice device, in AttributionSource attributionSource);
     @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
     int setLevel(in BluetoothDevice device, in String levelId, in AttributionSource attributionSource);
+    @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
+    int setCodecOffloaded(in BluetoothCodecType codecType, boolean offloaded, in AttributionSource attributionSource);
     /**
      * Gets the flow that emits the audio quality of device, or null when the Bluetooth stack does
      * not allow the caller.
