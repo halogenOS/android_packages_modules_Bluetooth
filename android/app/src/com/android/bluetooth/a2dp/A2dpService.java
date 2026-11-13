@@ -45,6 +45,7 @@ import android.companion.CompanionDeviceManager;
 import android.content.Intent;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
+import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.BluetoothProfileConnectionInfo;
 import android.os.Bundle;
@@ -688,11 +689,14 @@ public class A2dpService extends ConnectableProfile {
             Log.e(TAG, "setCodecConfigPreference: Codec config can't be null");
             return;
         }
-        BluetoothCodecStatus codecStatus = getCodecStatus(device);
+        A2dpStateMachine sm = mStateMachines.get(device);
+        BluetoothCodecStatus codecStatus = sm == null ? null : sm.getCodecStatus();
         if (codecStatus == null) {
             Log.e(TAG, "setCodecConfigPreference: Codec status is null");
             return;
         }
+        // Only the binder API calls this method, for an app or the developer options.
+        sm.setCodecConfigSetByApp();
         // The binder API returns nothing, and the codec config logs every dropped request.
         CodecConfigRequestResult unusedReportedInLog =
                 mA2dpCodecConfig.setCodecConfigPreference(device, codecStatus, codecConfig);
@@ -724,6 +728,29 @@ public class A2dpService extends ConnectableProfile {
             return CodecConfigRequestResult.NOT_CONNECTED;
         }
         return mA2dpCodecConfig.requestQualityLevel(device, codecStatus, level);
+    }
+
+    /**
+     * Whether an app or the developer options set a codec config through {@link
+     * #setCodecConfigPreference} for the connection to the device.
+     */
+    public boolean isCodecConfigSetByApp(BluetoothDevice device) {
+        A2dpStateMachine sm = mStateMachines.get(device);
+        return sm != null && sm.isCodecConfigSetByApp();
+    }
+
+    /**
+     * Requests a PCM format of the running codec on the connection to the device: the sample rate
+     * and the PCM encoding of {@code format}, each where the codec offers it.
+     *
+     * @param device the remote Bluetooth device
+     */
+    public CodecConfigRequestResult requestPcmFormat(BluetoothDevice device, AudioFormat format) {
+        BluetoothCodecStatus codecStatus = getCodecStatus(device);
+        if (codecStatus == null) {
+            return CodecConfigRequestResult.NOT_CONNECTED;
+        }
+        return mA2dpCodecConfig.requestPcmFormat(device, codecStatus, format);
     }
 
     /** Returns the object that stores which codecs are encoded in hardware offload. */

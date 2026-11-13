@@ -103,6 +103,8 @@ final class A2dpStateMachine extends StateMachine {
     private int mConnectionState = STATE_DISCONNECTED;
     private int mLastConnectionState = -1;
     private CodecStatusReport mCodecStatusReport;
+    // Whether an app or the developer options set a codec config for the connection.
+    private boolean mCodecConfigSetByApp;
 
     // Disconnection reason from BluetoothStatusCodes.
     private int mReason = 0;
@@ -171,6 +173,7 @@ final class A2dpStateMachine extends StateMachine {
             synchronized (A2dpStateMachine.this) {
                 // A reconnect reads only the codec status reported for the new connection.
                 mCodecStatusReport = null;
+                mCodecConfigSetByApp = false;
             }
 
             removeDeferredMessages(MESSAGE_DISCONNECT);
@@ -628,6 +631,20 @@ final class A2dpStateMachine extends StateMachine {
     CodecStatusReport getCodecStatusReport() {
         synchronized (this) {
             return mCodecStatusReport;
+        }
+    }
+
+    /** Records that an app or the developer options set a codec config for the connection. */
+    void setCodecConfigSetByApp() {
+        synchronized (this) {
+            mCodecConfigSetByApp = true;
+        }
+    }
+
+    /** Whether an app or the developer options set a codec config for the connection. */
+    boolean isCodecConfigSetByApp() {
+        synchronized (this) {
+            return mCodecConfigSetByApp;
         }
     }
 

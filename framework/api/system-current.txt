@@ -1465,6 +1465,12 @@ package android.bluetooth.audioquality {
     field @NonNull public static final android.os.Parcelable.Creator<android.bluetooth.audioquality.A2dpHardwareOffload> CREATOR;
   }
 
+  @FlaggedApi("com.android.bluetooth.flags.audio_quality_api") public final class A2dpPcmFormats {
+    method @NonNull public int[] getEncodings();
+    method @NonNull public int[] getSampleRates();
+    method @NonNull public static android.bluetooth.audioquality.A2dpPcmFormats offeredByRunningCodec(@NonNull android.bluetooth.BluetoothCodecStatus);
+  }
+
   @FlaggedApi("com.android.bluetooth.flags.audio_quality_api") public final class AudioQuality implements android.os.Parcelable {
     method public int describeContents();
     method @NonNull public android.bluetooth.BluetoothCodecType getCodecType();

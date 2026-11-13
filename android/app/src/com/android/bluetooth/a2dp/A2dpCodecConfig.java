@@ -23,9 +23,11 @@ import android.bluetooth.BluetoothCodecConfig.CodecPriority;
 import android.bluetooth.BluetoothCodecStatus;
 import android.bluetooth.BluetoothCodecType;
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.audioquality.A2dpPcmFormats;
 import android.content.Context;
 import android.content.res.Resources;
 import android.content.res.Resources.NotFoundException;
+import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.os.SystemProperties;
 import android.util.Log;
@@ -124,25 +126,55 @@ class A2dpCodecConfig {
 
     /**
      * Requests {@code level} of the running codec, with every other parameter of the running
-     * config. The request uses the priority reported for the running codec, so it does not change
-     * which codec the connection uses.
+     * config.
      */
     CodecConfigRequestResult requestQualityLevel(
             BluetoothDevice device, BluetoothCodecStatus codecStatus, CodecQualityLevel level) {
-        BluetoothCodecConfig running = codecStatus.getCodecConfig();
         BluetoothCodecConfig request =
-                new BluetoothCodecConfig.Builder()
-                        .setExtendedCodecType(running.getExtendedCodecType())
-                        .setCodecPriority(running.getCodecPriority())
-                        .setSampleRate(running.getSampleRate())
-                        .setBitsPerSample(running.getBitsPerSample())
-                        .setChannelMode(running.getChannelMode())
+                buildFromRunningConfig(codecStatus)
                         .setCodecSpecific1(level.getCodecSpecific1())
-                        .setCodecSpecific2(running.getCodecSpecific2())
-                        .setCodecSpecific3(running.getCodecSpecific3())
-                        .setCodecSpecific4(running.getCodecSpecific4())
                         .build();
         return setCodecConfigPreference(device, codecStatus, request);
+    }
+
+    /**
+     * Requests the sample rate and the PCM encoding of {@code format} on the running codec, each
+     * where {@link A2dpPcmFormats#offeredByRunningCodec} offers it, with every other parameter of
+     * the running config. The running value applies for a value not offered by the codec.
+     */
+    CodecConfigRequestResult requestPcmFormat(
+            BluetoothDevice device, BluetoothCodecStatus codecStatus, AudioFormat format) {
+        BluetoothCodecConfig running = codecStatus.getCodecConfig();
+        A2dpPcmFormats offered = A2dpPcmFormats.offeredByRunningCodec(codecStatus);
+        BluetoothCodecConfig request =
+                buildFromRunningConfig(codecStatus)
+                        .setSampleRate(
+                                offered.findCodecSampleRate(format.getSampleRate())
+                                        .orElse(running.getSampleRate()))
+                        .setBitsPerSample(
+                                offered.findCodecBitsPerSample(format.getEncoding())
+                                        .orElse(running.getBitsPerSample()))
+                        .build();
+        return setCodecConfigPreference(device, codecStatus, request);
+    }
+
+    /**
+     * Starts a request with every parameter of the running config. The request uses the priority
+     * reported for the running codec, so it does not change the codec used by the connection.
+     */
+    private static BluetoothCodecConfig.Builder buildFromRunningConfig(
+            BluetoothCodecStatus codecStatus) {
+        BluetoothCodecConfig running = codecStatus.getCodecConfig();
+        return new BluetoothCodecConfig.Builder()
+                .setExtendedCodecType(running.getExtendedCodecType())
+                .setCodecPriority(running.getCodecPriority())
+                .setSampleRate(running.getSampleRate())
+                .setBitsPerSample(running.getBitsPerSample())
+                .setChannelMode(running.getChannelMode())
+                .setCodecSpecific1(running.getCodecSpecific1())
+                .setCodecSpecific2(running.getCodecSpecific2())
+                .setCodecSpecific3(running.getCodecSpecific3())
+                .setCodecSpecific4(running.getCodecSpecific4());
     }
 
     void enableOptionalCodecs(BluetoothDevice device, BluetoothCodecStatus currentCodecStatus) {
