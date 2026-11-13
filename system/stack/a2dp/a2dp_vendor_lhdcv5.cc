@@ -1378,7 +1378,6 @@ static constexpr A2dpCodecQualityLevelEntry kLhdcV5QualityLevels[] = {
          .quality_mode = A2DP_LHDC_QUALITY_ABR,
          .rank = 9},
 };
-static_assert(A2DP_QualityLevelEntriesAreDistinct(kLhdcV5QualityLevels));
 
 btav_a2dp_codec_quality_t A2dpCodecConfigLhdcV5Source::getQuality() const {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);

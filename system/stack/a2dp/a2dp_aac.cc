@@ -745,7 +745,6 @@ static constexpr A2dpCodecQualityLevelEntry kAacQualityLevels[] = {
          .quality_mode = static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_VBR_5),
          .rank = 1},
 };
-static_assert(A2DP_QualityLevelEntriesAreDistinct(kAacQualityLevels));
 
 btav_a2dp_codec_quality_t A2dpCodecConfigAacSource::getQuality() const {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);

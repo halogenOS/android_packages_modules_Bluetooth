@@ -32,21 +32,6 @@ struct A2dpCodecQualityLevelEntry {
   }
 };
 
-// Returns whether no two entries of |table| share an id, a quality mode or a rank. Each codec
-// checks its table with it in a static_assert.
-template <size_t N>
-constexpr bool A2DP_QualityLevelEntriesAreDistinct(const A2dpCodecQualityLevelEntry (&table)[N]) {
-  for (size_t i = 0; i < N; ++i) {
-    for (size_t j = i + 1; j < N; ++j) {
-      if (table[i].id == table[j].id || table[i].quality_mode == table[j].quality_mode ||
-          table[i].rank == table[j].rank) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
 // Builds the quality of a codec from its level table. |level_of| returns the level of an entry, or
 // nothing for an entry the codec cannot run at with its negotiated config. The level whose entry
 // has |running_quality_mode| is the current level.

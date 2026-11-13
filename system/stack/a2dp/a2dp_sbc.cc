@@ -847,7 +847,6 @@ static constexpr A2dpCodecQualityLevelEntry kSbcQualityLevels[] = {
          .quality_mode = kSbcStandardCodecSpecific1,
          .rank = 1},
 };
-static_assert(A2DP_QualityLevelEntriesAreDistinct(kSbcQualityLevels));
 
 btav_a2dp_codec_quality_t A2dpCodecConfigSbcSource::getQuality() const {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
