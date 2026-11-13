@@ -11,6 +11,7 @@ import android.bluetooth.audioquality.A2dpHardwareOffload
 import android.bluetooth.audioquality.AudioQuality
 import android.bluetooth.audioquality.AudioQualityLevel
 import android.bluetooth.audioquality.AudioQualityLevel.Bitrate
+import android.media.AudioFormat
 import android.os.IBinder
 import android.util.Log
 import com.android.bluetooth.a2dp.A2dpService
@@ -35,6 +36,18 @@ sealed interface SetLevelResult {
 
     /** The level was requested from the codec, with [outcome]. */
     data class Requested(val outcome: CodecConfigRequestResult) : SetLevelResult
+}
+
+/** Outcome of [AudioQualityService.requestPcmFormat]. */
+sealed interface PcmFormatRequestResult {
+    /** The A2DP profile does not run. */
+    data object A2dpNotRunning : PcmFormatRequestResult
+
+    /** An app or the developer options set a codec config for the connection, which comes first. */
+    data object CodecConfigSetByApp : PcmFormatRequestResult
+
+    /** The format was requested from the codec, with [outcome]. */
+    data class Requested(val outcome: CodecConfigRequestResult) : PcmFormatRequestResult
 }
 
 /** Outcome of [AudioQualityService.setCodecOffloaded]. */
@@ -94,6 +107,20 @@ class AudioQualityService(
             storage.setA2dpChosenQualityMode(device, codecType, level.qualityMode)
         }
         return SetLevelResult.Requested(outcome)
+    }
+
+    /**
+     * Requests the sample rate and the PCM encoding of [format] on the codec used by [device], each
+     * where the codec offers it, unless an app or the developer options set a codec config for the
+     * connection.
+     */
+    fun requestPcmFormat(device: BluetoothDevice, format: AudioFormat): PcmFormatRequestResult {
+        val a2dp =
+            adapterService.a2dpService.getOrNull() ?: return PcmFormatRequestResult.A2dpNotRunning
+        if (a2dp.isCodecConfigSetByApp(device)) {
+            return PcmFormatRequestResult.CodecConfigSetByApp
+        }
+        return PcmFormatRequestResult.Requested(a2dp.requestPcmFormat(device, format))
     }
 
     /**

@@ -21,6 +21,8 @@ interface IAudioQuality {
     int setLevel(in BluetoothDevice device, in AudioQualityLevel level, in AttributionSource attributionSource);
     @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
     int setCodecOffloaded(in BluetoothCodecType codecType, boolean offloaded, in AttributionSource attributionSource);
+    @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
+    int requestPcmFormat(in BluetoothDevice device, int sampleRateHz, int encoding, in AttributionSource attributionSource);
     /**
      * Gets the flow that emits the audio quality of device, or null when the Bluetooth stack does
      * not allow the caller.

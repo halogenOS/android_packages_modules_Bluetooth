@@ -19,6 +19,7 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.annotation.RequiresPermission;
 import android.annotation.SystemApi;
+import android.bluetooth.BluetoothA2dp;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothCodecType;
 import android.bluetooth.BluetoothDevice;
@@ -26,6 +27,7 @@ import android.bluetooth.BluetoothStatusCodes;
 import android.bluetooth.annotations.RequiresBluetoothConnectPermission;
 import android.content.AttributionSource;
 import android.content.Context;
+import android.media.AudioFormat;
 import android.os.RemoteException;
 
 import com.android.bluetooth.flags.Flags;
@@ -91,6 +93,23 @@ public final class AudioQualityManager {
             })
     public @interface SetCodecOffloadedStatus {}
 
+    @Hide
+    @Retention(RetentionPolicy.SOURCE)
+    @IntDef(
+            value = {
+                BluetoothStatusCodes.SUCCESS,
+                BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED,
+                BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED,
+                BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION,
+                BluetoothStatusCodes.ERROR_PROFILE_SERVICE_NOT_BOUND,
+                BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED,
+                BluetoothStatusCodes.ERROR_ANOTHER_ACTIVE_REQUEST,
+                BluetoothStatusCodes.ERROR_REMOTE_OPERATION_NOT_SUPPORTED,
+                BluetoothStatusCodes.ERROR_BAD_PARAMETERS,
+                BluetoothStatusCodes.ERROR_UNKNOWN,
+            })
+    public @interface RequestPcmFormatStatus {}
+
     private final BluetoothAdapter mAdapter;
     private final AttributionSource mAttributionSource;
 
@@ -151,6 +170,46 @@ public final class AudioQualityManager {
         }
         try {
             return service.setLevel(device, level, mAttributionSource);
+        } catch (RemoteException e) {
+            logRemoteException(TAG, e);
+            return BluetoothStatusCodes.ERROR_UNKNOWN;
+        }
+    }
+
+    /**
+     * Requests the sample rate and the PCM encoding of {@code format} on the A2DP codec used by
+     * {@code device}, each where {@link A2dpPcmFormats#offeredByRunningCodec} offers it, with every
+     * other parameter of the running codec config. The running value applies for a value not
+     * offered by the codec. A codec config set through {@link
+     * BluetoothA2dp#setCodecConfigPreference} during the connection comes first, so the request
+     * does not change it.
+     *
+     * @return {@link BluetoothStatusCodes#SUCCESS} once the native stack accepts the request, and
+     *     when the codec runs at the format already. {@link
+     *     BluetoothStatusCodes#ERROR_ANOTHER_ACTIVE_REQUEST} when an app or the developer options
+     *     set a codec config for the connection, {@link
+     *     BluetoothStatusCodes#ERROR_PROFILE_NOT_CONNECTED} when {@code device} does not have an
+     *     A2DP connection with a finished codec negotiation, {@link
+     *     BluetoothStatusCodes#ERROR_PROFILE_SERVICE_NOT_BOUND} while the A2DP profile of the
+     *     Bluetooth stack does not run, {@link
+     *     BluetoothStatusCodes#ERROR_REMOTE_OPERATION_NOT_SUPPORTED} when {@code device} cannot use
+     *     the requested codec config, {@link BluetoothStatusCodes#ERROR_BAD_PARAMETERS} when the
+     *     encoding of {@code format} is not an audio encoding, and {@link
+     *     BluetoothStatusCodes#ERROR_UNKNOWN} when the Bluetooth stack does not accept the request
+     */
+    @RequiresBluetoothConnectPermission
+    @RequiresPermission(allOf = {BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED})
+    public @RequestPcmFormatStatus int requestPcmFormat(
+            @NonNull BluetoothDevice device, @NonNull AudioFormat format) {
+        requireNonNull(device);
+        requireNonNull(format);
+        IAudioQuality service = mAdapter.getAudioQuality();
+        if (service == null) {
+            return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED;
+        }
+        try {
+            return service.requestPcmFormat(
+                    device, format.getSampleRate(), format.getEncoding(), mAttributionSource);
         } catch (RemoteException e) {
             logRemoteException(TAG, e);
             return BluetoothStatusCodes.ERROR_UNKNOWN;

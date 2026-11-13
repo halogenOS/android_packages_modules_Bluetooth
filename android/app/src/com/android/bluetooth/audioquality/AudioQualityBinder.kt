@@ -17,6 +17,7 @@ import android.bluetooth.audioquality.IAudioQuality
 import android.bluetooth.audioquality.IAudioQualityFlow
 import android.content.AttributionSource
 import android.content.Context
+import android.media.AudioFormat
 import com.android.bluetooth.Util
 import com.android.bluetooth.Util.callerIsSystemOrActiveOrManagedUser
 import com.android.bluetooth.a2dp.CodecConfigRequestResult
@@ -94,6 +95,24 @@ internal class AudioQualityBinder(private val context: Context, service: AudioQu
         }
 
     @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
+    override fun requestPcmFormat(
+        device: BluetoothDevice,
+        sampleRateHz: Int,
+        encoding: Int,
+        source: AttributionSource,
+    ): Int =
+        when (checkCaller(source, "requestPcmFormat")) {
+            CallerCheck.ALLOWED ->
+                buildAudioFormat(sampleRateHz, encoding)?.let { format ->
+                    service?.requestPcmFormat(device, format)?.toStatusCode()
+                        ?: BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED
+                } ?: BluetoothStatusCodes.ERROR_BAD_PARAMETERS
+            CallerCheck.NOT_ALLOWED_FOR_USER -> BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED
+            CallerCheck.MISSING_CONNECT_PERMISSION ->
+                BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION
+        }
+
+    @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
     override fun getQualityFlow(
         device: BluetoothDevice,
         source: AttributionSource,
@@ -105,21 +124,41 @@ internal class AudioQualityBinder(private val context: Context, service: AudioQu
         }
 }
 
+/** Returns the format with [sampleRateHz] and [encoding], or null when the builder throws. */
+private fun buildAudioFormat(sampleRateHz: Int, encoding: Int): AudioFormat? =
+    try {
+        AudioFormat.Builder().setSampleRate(sampleRateHz).setEncoding(encoding).build()
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
 private fun SetLevelResult.toStatusCode(): Int =
     when (this) {
         SetLevelResult.NotConnected -> BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED
         SetLevelResult.UnknownLevel -> BluetoothStatusCodes.ERROR_BAD_PARAMETERS
-        is SetLevelResult.Requested ->
-            when (outcome) {
-                CodecConfigRequestResult.SENT,
-                CodecConfigRequestResult.UNCHANGED,
-                CodecConfigRequestResult.NOT_READY -> BluetoothStatusCodes.SUCCESS
-                CodecConfigRequestResult.NOT_SELECTABLE ->
-                    BluetoothStatusCodes.ERROR_REMOTE_OPERATION_NOT_SUPPORTED
-                CodecConfigRequestResult.REJECTED_BY_STACK -> BluetoothStatusCodes.ERROR_UNKNOWN
-                CodecConfigRequestResult.NOT_CONNECTED ->
-                    BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED
-            }
+        // A level requested during the codec negotiation stays stored and applies later.
+        is SetLevelResult.Requested -> outcome.toStatusCode(notReady = BluetoothStatusCodes.SUCCESS)
+    }
+
+private fun PcmFormatRequestResult.toStatusCode(): Int =
+    when (this) {
+        PcmFormatRequestResult.A2dpNotRunning ->
+            BluetoothStatusCodes.ERROR_PROFILE_SERVICE_NOT_BOUND
+        PcmFormatRequestResult.CodecConfigSetByApp ->
+            BluetoothStatusCodes.ERROR_ANOTHER_ACTIVE_REQUEST
+        is PcmFormatRequestResult.Requested ->
+            outcome.toStatusCode(notReady = BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED)
+    }
+
+private fun CodecConfigRequestResult.toStatusCode(notReady: Int): Int =
+    when (this) {
+        CodecConfigRequestResult.SENT,
+        CodecConfigRequestResult.UNCHANGED -> BluetoothStatusCodes.SUCCESS
+        CodecConfigRequestResult.NOT_READY -> notReady
+        CodecConfigRequestResult.NOT_CONNECTED -> BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED
+        CodecConfigRequestResult.NOT_SELECTABLE ->
+            BluetoothStatusCodes.ERROR_REMOTE_OPERATION_NOT_SUPPORTED
+        CodecConfigRequestResult.REJECTED_BY_STACK -> BluetoothStatusCodes.ERROR_UNKNOWN
     }
 
 private fun SetCodecOffloadedResult.toStatusCode(): Int =
