@@ -131,17 +131,17 @@ message A2dpSettings {
   optional bool optional_codecs_supported = 1;
   optional bool optional_codecs_enabled = 2;
 
-  // Id of the quality level last set through AudioQualityManager#setLevel for
-  // each codec, keyed by BluetoothCodecType#getCodecId. Each codec of the
-  // native stack defines its levels and their ids. The level stored for the
-  // negotiated codec is requested again after every codec negotiation of a
-  // connection.
+  // Encoder mode of the quality level last set through
+  // AudioQualityManager#setLevel for each codec, keyed by
+  // BluetoothCodecType#getCodecId. Each codec of the native stack lists the
+  // modes run by its encoder. The mode stored for the negotiated codec is
+  // requested again after every codec negotiation of a connection.
   //
   // Field numbers from 1000 on are outside the range used by upstream for fields
   // added to this message later. Unreleased builds stored codec specific values
-  // in field 1000.
-  map<int64 /* codec id */, string /* quality level id */> chosen_quality_level_id = 1001;
-  reserved 1000;
+  // in field 1000 and level ids in field 1001.
+  map<int64 /* codec id */, int64 /* quality mode */> chosen_quality_mode = 1002;
+  reserved 1000, 1001;
 }
 
 message HfpClientSettings {

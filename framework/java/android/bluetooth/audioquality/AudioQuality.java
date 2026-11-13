@@ -12,7 +12,6 @@ import android.annotation.Nullable;
 import android.annotation.RequiresNoPermission;
 import android.annotation.SystemApi;
 import android.bluetooth.BluetoothCodecType;
-import android.bluetooth.BluetoothUtils;
 import android.os.Parcel;
 import android.os.Parcelable;
 
@@ -31,26 +30,26 @@ import java.util.Objects;
 public final class AudioQuality implements Parcelable {
     private final @NonNull BluetoothCodecType mCodecType;
     private final @NonNull List<AudioQualityLevel> mLevels;
-    private final @Nullable String mCurrentLevelId;
+    private final @Nullable AudioQualityLevel mCurrentLevel;
     private final @NonNull A2dpHardwareOffload mHardwareOffload;
 
     /**
      * @param codecType the codec the headset uses
-     * @param levels the levels of the codec, from the level that favours sound quality most to the
-     *     one that favours the connection most
-     * @param currentLevelId id of the level the codec runs at, or null while the codec runs at a
-     *     setting that none of its levels selects
+     * @param levels the levels of the codec, from the highest fixed bitrate to the lowest, then
+     *     variable, then adaptive
+     * @param currentLevel the level the codec runs at, or null while the codec runs at a setting
+     *     selected by none of its levels
      * @param hardwareOffload which codecs are encoded in hardware offload by the phone
      */
     @Hide
     public AudioQuality(
             @NonNull BluetoothCodecType codecType,
             @NonNull List<AudioQualityLevel> levels,
-            @Nullable String currentLevelId,
+            @Nullable AudioQualityLevel currentLevel,
             @NonNull A2dpHardwareOffload hardwareOffload) {
         mCodecType = codecType;
         mLevels = List.copyOf(levels);
-        mCurrentLevelId = currentLevelId;
+        mCurrentLevel = currentLevel;
         mHardwareOffload = hardwareOffload;
     }
 
@@ -58,7 +57,7 @@ public final class AudioQuality implements Parcelable {
         this(
                 BluetoothCodecType.createFromParcel(in),
                 in.createTypedArrayList(AudioQualityLevel.CREATOR),
-                in.readString(),
+                in.readTypedObject(AudioQualityLevel.CREATOR),
                 A2dpHardwareOffload.CREATOR.createFromParcel(in));
     }
 
@@ -69,9 +68,9 @@ public final class AudioQuality implements Parcelable {
     }
 
     /**
-     * Returns the levels of the codec, from the level that favours sound quality most to the one
-     * that favours the connection most. A codec that runs at one fixed quality has an empty list
-     * of levels.
+     * Returns the levels of the codec, from the highest fixed bitrate to the lowest, then the
+     * variable and then the adaptive bitrate. A codec that runs at one fixed quality has an empty
+     * list of levels.
      */
     @RequiresNoPermission
     public @NonNull List<AudioQualityLevel> getLevels() {
@@ -79,12 +78,12 @@ public final class AudioQuality implements Parcelable {
     }
 
     /**
-     * Returns the id of the level the codec runs at, or null while it runs at a setting none of its
-     * levels selects, such as the default of the codec before a level is chosen.
+     * Returns the level the codec runs at, or null while it runs at a setting selected by none of
+     * its levels, such as the default of the codec before a level is chosen.
      */
     @RequiresNoPermission
-    public @Nullable String getCurrentLevelId() {
-        return mCurrentLevelId;
+    public @Nullable AudioQualityLevel getCurrentLevel() {
+        return mCurrentLevel;
     }
 
     /**
@@ -101,13 +100,13 @@ public final class AudioQuality implements Parcelable {
         return o instanceof AudioQuality other
                 && mCodecType.equals(other.mCodecType)
                 && mLevels.equals(other.mLevels)
-                && Objects.equals(mCurrentLevelId, other.mCurrentLevelId)
+                && Objects.equals(mCurrentLevel, other.mCurrentLevel)
                 && mHardwareOffload.equals(other.mHardwareOffload);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(mCodecType, mLevels, mCurrentLevelId, mHardwareOffload);
+        return Objects.hash(mCodecType, mLevels, mCurrentLevel, mHardwareOffload);
     }
 
     @Override
@@ -119,7 +118,7 @@ public final class AudioQuality implements Parcelable {
     public void writeToParcel(@NonNull Parcel out, int flags) {
         mCodecType.writeToParcel(out, flags);
         out.writeTypedList(mLevels);
-        BluetoothUtils.writeStringToParcel(out, mCurrentLevelId);
+        out.writeTypedObject(mCurrentLevel, flags);
         mHardwareOffload.writeToParcel(out, flags);
     }
 

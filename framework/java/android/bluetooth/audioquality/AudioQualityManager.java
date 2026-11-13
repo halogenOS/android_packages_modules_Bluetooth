@@ -124,16 +124,15 @@ public final class AudioQualityManager {
     }
 
     /**
-     * Sets {@code device} to the level with the id {@code levelId} on the codec it uses. The
-     * Bluetooth stack stores the level for the headset and the codec, and sets it again each time
-     * the headset connects with that codec. Collectors receive the quality once the codec runs at
-     * the level.
+     * Sets {@code device} to {@code level} on the codec in use by {@code device}. The Bluetooth
+     * stack stores the level for the headset and the codec, and sets it again each time the headset
+     * connects with that codec. Collectors receive the quality once the codec runs at the level.
      *
-     * @param levelId id of one of the levels {@link #getQuality} returns for {@code device}
+     * @param level one of the levels returned by {@link #getQuality} for {@code device}
      * @return {@link BluetoothStatusCodes#SUCCESS} once the level is stored and requested. While
      *     the codec negotiation of a new connection is still going on, the level is stored and
      *     requested when the negotiation ends. {@link BluetoothStatusCodes#ERROR_BAD_PARAMETERS}
-     *     when the codec {@code device} uses now does not have a level with the id, {@link
+     *     when the codec now in use by {@code device} does not have the level, {@link
      *     BluetoothStatusCodes#ERROR_PROFILE_NOT_CONNECTED} when {@code device} does not have an
      *     A2DP connection, {@link BluetoothStatusCodes#ERROR_REMOTE_OPERATION_NOT_SUPPORTED} when
      *     {@code device} cannot use the level, and {@link BluetoothStatusCodes#ERROR_UNKNOWN} when
@@ -142,15 +141,16 @@ public final class AudioQualityManager {
      */
     @RequiresBluetoothConnectPermission
     @RequiresPermission(allOf = {BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED})
-    public @SetLevelStatus int setLevel(@NonNull BluetoothDevice device, @NonNull String levelId) {
+    public @SetLevelStatus int setLevel(
+            @NonNull BluetoothDevice device, @NonNull AudioQualityLevel level) {
         requireNonNull(device);
-        requireNonNull(levelId);
+        requireNonNull(level);
         IAudioQuality service = mAdapter.getAudioQuality();
         if (service == null) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED;
         }
         try {
-            return service.setLevel(device, levelId, mAttributionSource);
+            return service.setLevel(device, level, mAttributionSource);
         } catch (RemoteException e) {
             logRemoteException(TAG, e);
             return BluetoothStatusCodes.ERROR_UNKNOWN;

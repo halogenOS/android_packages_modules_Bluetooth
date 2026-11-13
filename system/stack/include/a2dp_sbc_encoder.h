@@ -68,4 +68,9 @@ void a2dp_sbc_send_frames(uint64_t timestamp_us);
 // Get SBC bitrate
 // Returns |uint32_t| bitrate in bits per second
 uint32_t a2dp_sbc_get_bitrate();
+
+// Gets the bits per second targeted by the SBC encoder in quality mode |quality_mode|, selected by
+// codec specific value 1, at |samplerate| Hz. The encoder runs SBC HD at the standard rate on a
+// link without 3 Mbps or with a small MTU.
+int a2dp_sbc_quality_mode_bitrate(int64_t quality_mode, int samplerate);
 #endif  // A2DP_SBC_ENCODER_H

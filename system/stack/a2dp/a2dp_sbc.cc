@@ -840,23 +840,23 @@ A2dpCodecConfigSbcSource::~A2dpCodecConfigSbcSource() {}
 
 bool A2dpCodecConfigSbcSource::init() { return true; }
 
-static constexpr A2dpCodecQualityLevelEntry kSbcQualityLevels[] = {
-        {.id = "hd", .name = "HD", .quality_mode = kSbcHdCodecSpecific1, .rank = 0},
-        {.id = "standard",
-         .name = "Standard",
-         .quality_mode = kSbcStandardCodecSpecific1,
-         .rank = 1},
-};
+static constexpr int64_t kSbcQualityModes[] = {kSbcHdCodecSpecific1, kSbcStandardCodecSpecific1};
 
 btav_a2dp_codec_quality_t A2dpCodecConfigSbcSource::getQuality() const {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
   int64_t running_quality_mode = codec_config_.codec_specific_1 == kSbcHdCodecSpecific1
                                          ? kSbcHdCodecSpecific1
                                          : kSbcStandardCodecSpecific1;
-  return A2DP_BuildCodecQuality(kSbcQualityLevels, running_quality_mode,
-                                [](const A2dpCodecQualityLevelEntry& entry) {
-                                  return entry.toLevel(entry.quality_mode, std::nullopt);
-                                });
+  int samplerate = A2DP_GetTrackSampleRate(ota_codec_config_.data());
+  return A2DP_BuildCodecQuality(
+          kSbcQualityModes, running_quality_mode, [samplerate](int64_t quality_mode) {
+            return btav_a2dp_codec_quality_level_t{
+                    .quality_mode = quality_mode,
+                    .codec_specific_1 = quality_mode,
+                    .bitrate = btav_a2dp_fixed_bitrate_t{
+                            .bits_per_second =
+                                    a2dp_sbc_quality_mode_bitrate(quality_mode, samplerate)}};
+          });
 }
 
 bool A2dpCodecConfigSbcSource::useRtpHeaderMarkerBit() const { return false; }

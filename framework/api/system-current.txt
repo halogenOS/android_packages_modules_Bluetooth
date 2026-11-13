@@ -1468,7 +1468,7 @@ package android.bluetooth.audioquality {
   @FlaggedApi("com.android.bluetooth.flags.audio_quality_api") public final class AudioQuality implements android.os.Parcelable {
     method public int describeContents();
     method @NonNull public android.bluetooth.BluetoothCodecType getCodecType();
-    method @Nullable public String getCurrentLevelId();
+    method @Nullable public android.bluetooth.audioquality.AudioQualityLevel getCurrentLevel();
     method @NonNull public android.bluetooth.audioquality.A2dpHardwareOffload getHardwareOffload();
     method @NonNull public java.util.List<android.bluetooth.audioquality.AudioQualityLevel> getLevels();
     method public void writeToParcel(@NonNull android.os.Parcel, int);
@@ -1477,9 +1477,7 @@ package android.bluetooth.audioquality {
 
   @FlaggedApi("com.android.bluetooth.flags.audio_quality_api") public final class AudioQualityLevel implements android.os.Parcelable {
     method public int describeContents();
-    method @Nullable public android.bluetooth.audioquality.AudioQualityLevel.Bitrate getBitrate();
-    method @NonNull public String getId();
-    method @NonNull public String getName();
+    method @NonNull public android.bluetooth.audioquality.AudioQualityLevel.Bitrate getBitrate();
     method public void writeToParcel(@NonNull android.os.Parcel, int);
     field @NonNull public static final android.os.Parcelable.Creator<android.bluetooth.audioquality.AudioQualityLevel> CREATOR;
   }
@@ -1494,12 +1492,15 @@ package android.bluetooth.audioquality {
     method @IntRange(from=1) public int getBitsPerSecond();
   }
 
+  @FlaggedApi("com.android.bluetooth.flags.audio_quality_api") public static final class AudioQualityLevel.Bitrate.Variable extends android.bluetooth.audioquality.AudioQualityLevel.Bitrate {
+  }
+
   @FlaggedApi("com.android.bluetooth.flags.audio_quality_api") public final class AudioQualityManager {
     method @RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_PRIVILEGED}) public void cancel(@NonNull android.bluetooth.audioquality.AudioQualityManager.Collector);
     method @RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_PRIVILEGED}) public void collect(@NonNull android.bluetooth.BluetoothDevice, @NonNull java.util.concurrent.Executor, @NonNull android.bluetooth.audioquality.AudioQualityManager.Collector);
     method @Nullable @RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_PRIVILEGED}) public android.bluetooth.audioquality.AudioQuality getQuality(@NonNull android.bluetooth.BluetoothDevice);
     method @RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_PRIVILEGED}) public int setCodecOffloaded(@NonNull android.bluetooth.BluetoothCodecType, boolean);
-    method @RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_PRIVILEGED}) public int setLevel(@NonNull android.bluetooth.BluetoothDevice, @NonNull String);
+    method @RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_PRIVILEGED}) public int setLevel(@NonNull android.bluetooth.BluetoothDevice, @NonNull android.bluetooth.audioquality.AudioQualityLevel);
   }
 
   @FlaggedApi("com.android.bluetooth.flags.audio_quality_api") public static interface AudioQualityManager.Collector {

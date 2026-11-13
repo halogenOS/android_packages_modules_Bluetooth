@@ -12,6 +12,7 @@ import android.bluetooth.BluetoothCodecType
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.audioquality.AudioQuality
+import android.bluetooth.audioquality.AudioQualityLevel
 import android.bluetooth.audioquality.IAudioQuality
 import android.bluetooth.audioquality.IAudioQualityFlow
 import android.content.AttributionSource
@@ -65,12 +66,12 @@ internal class AudioQualityBinder(private val context: Context, service: AudioQu
     @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
     override fun setLevel(
         device: BluetoothDevice,
-        levelId: String,
+        level: AudioQualityLevel,
         source: AttributionSource,
     ): Int =
         when (checkCaller(source, "setLevel")) {
             CallerCheck.ALLOWED ->
-                service?.setLevel(device, levelId)?.toStatusCode()
+                service?.setLevel(device, level)?.toStatusCode()
                     ?: BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED
             CallerCheck.NOT_ALLOWED_FOR_USER -> BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED
             CallerCheck.MISSING_CONNECT_PERMISSION ->

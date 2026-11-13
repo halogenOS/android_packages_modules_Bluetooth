@@ -327,35 +327,36 @@ struct btav_a2dp_hal_provider_info_t {
 
 __END_DECLS
 
-// Bitrate an A2DP source codec sends at one of its quality levels.
+// Bitrate targeted by an A2DP source codec at one of its quality levels. On a link too slow for
+// it, the encoder runs below it.
 struct btav_a2dp_fixed_bitrate_t {
   int bits_per_second;
 };
+
+// The A2DP source codec follows the sound with its bitrate.
+struct btav_a2dp_variable_bitrate_t {};
 
 // The A2DP source codec follows the strength of the radio link with its bitrate.
 struct btav_a2dp_adaptive_bitrate_t {};
 
 using btav_a2dp_quality_bitrate_t =
-        std::variant<btav_a2dp_fixed_bitrate_t, btav_a2dp_adaptive_bitrate_t>;
+        std::variant<btav_a2dp_fixed_bitrate_t, btav_a2dp_variable_bitrate_t,
+                     btav_a2dp_adaptive_bitrate_t>;
 
-// A quality level the user can choose for an A2DP source codec. Each codec defines its levels
-// next to the code that reads its codec specific value 1.
+// A quality level the user can choose for an A2DP source codec: one of the modes run by the
+// encoder of the codec.
 struct btav_a2dp_codec_quality_level_t {
-  std::string id;  // Identifies the level among the levels of its codec in every build
-  std::string name;
-  int64_t codec_specific_1;  // Codec specific value 1 of a codec config that selects the level
-  int rank;                  // Lists show the levels of a codec by ascending rank, from the level
-                             // that favours sound quality most to the one that favours the connection
-  // Unset when the codec does not define a bitrate for the level.
-  std::optional<btav_a2dp_quality_bitrate_t> bitrate;
+  int64_t quality_mode;      // Encoder constant of the mode
+  int64_t codec_specific_1;  // Codec specific value 1 of a codec config that selects the mode
+  btav_a2dp_quality_bitrate_t bitrate;
 };
 
 // The quality levels of an A2DP source codec and the level it runs at.
 struct btav_a2dp_codec_quality_t {
   // Empty for a codec that runs at one fixed quality.
   std::vector<btav_a2dp_codec_quality_level_t> levels;
-  // Unset while the codec runs at a setting that none of its levels selects.
-  std::optional<std::string> current_level_id;
+  // Unset while the codec runs at a setting selected by none of its levels.
+  std::optional<int64_t> current_quality_mode;
 };
 
 namespace std {

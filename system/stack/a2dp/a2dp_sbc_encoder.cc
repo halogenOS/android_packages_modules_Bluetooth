@@ -767,18 +767,24 @@ static uint8_t calculate_max_frames_per_packet(void) {
   return result;
 }
 
-static uint16_t a2dp_sbc_source_rate(bool is_peer_edr) {
-  uint16_t rate = A2DP_SBC_DEFAULT_BITRATE;
-
-  /* check if we're SBC HD */
-  if (a2dp_sbc_encoder_cb.hd &&
-      a2dp_sbc_encoder_cb.peer_params.peer_supports_3mbps &&
-      a2dp_sbc_encoder_cb.TxAaMtuSize >= MIN_3MBPS_AVDTP_SAFE_MTU) {
-    rate = A2DP_SBC_3DH5_DEFAULT_BITRATE;
-    if (a2dp_sbc_encoder_cb.sbc_encoder_params.s16SamplingFreq == SBC_sf48000) {
-      rate = A2DP_SBC_3DH5_48KHZ_BITRATE;
-    }
+/* Gets the target bitrate in kbps of standard SBC or of SBC HD at 48 kHz or below */
+static uint16_t a2dp_sbc_target_rate(bool hd, bool is_48khz) {
+  if (!hd) {
+    return A2DP_SBC_DEFAULT_BITRATE;
   }
+  return is_48khz ? A2DP_SBC_3DH5_48KHZ_BITRATE : A2DP_SBC_3DH5_DEFAULT_BITRATE;
+}
+
+int a2dp_sbc_quality_mode_bitrate(int64_t quality_mode, int samplerate) {
+  return a2dp_sbc_target_rate(quality_mode == kSbcHdCodecSpecific1, samplerate == 48000) * 1000;
+}
+
+static uint16_t a2dp_sbc_source_rate(bool is_peer_edr) {
+  /* check if we're SBC HD */
+  uint16_t rate = a2dp_sbc_target_rate(
+          a2dp_sbc_encoder_cb.hd && a2dp_sbc_encoder_cb.peer_params.peer_supports_3mbps &&
+                  a2dp_sbc_encoder_cb.TxAaMtuSize >= MIN_3MBPS_AVDTP_SAFE_MTU,
+          a2dp_sbc_encoder_cb.sbc_encoder_params.s16SamplingFreq == SBC_sf48000);
 
   /* restrict bitrate if a2dp link is non-edr */
   if (!is_peer_edr) {

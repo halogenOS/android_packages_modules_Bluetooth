@@ -519,30 +519,27 @@ constructor(
             builder.putDevices(device.address, deviceBuilder.build()).build()
         }
 
-    fun getA2dpChosenQualityLevelId(
-        device: BluetoothDevice,
-        codecType: BluetoothCodecType,
-    ): String? =
+    fun getA2dpChosenQualityMode(device: BluetoothDevice, codecType: BluetoothCodecType): Long? =
         currentStorage.devicesMap[device.address]
             ?.a2DpSettings
-            ?.chosenQualityLevelIdMap
+            ?.chosenQualityModeMap
             ?.get(codecType.codecId)
 
-    fun setA2dpChosenQualityLevelId(
+    fun setA2dpChosenQualityMode(
         device: BluetoothDevice,
         codecType: BluetoothCodecType,
-        levelId: String,
+        qualityMode: Long,
     ) =
         dataStore.blockingUpdateData { storage ->
             val builder = storage.toBuilder()
             val deviceBuilder = builder.getExistingOrNewDeviceBuilder(device)
 
             val settingsBuilder = deviceBuilder.a2DpSettings.toBuilder()
-            if (settingsBuilder.chosenQualityLevelIdMap[codecType.codecId] == levelId) {
+            if (settingsBuilder.chosenQualityModeMap[codecType.codecId] == qualityMode) {
                 return@blockingUpdateData storage
             }
-            settingsBuilder.putChosenQualityLevelId(codecType.codecId, levelId)
-            logEvent(device, "a2dp chosen quality level of ${codecType.codecName} is $levelId")
+            settingsBuilder.putChosenQualityMode(codecType.codecId, qualityMode)
+            logEvent(device, "a2dp stored mode of ${codecType.codecName} is $qualityMode")
 
             deviceBuilder.setA2DpSettings(settingsBuilder.build())
             builder.putDevices(device.address, deviceBuilder.build()).build()

@@ -51,7 +51,7 @@ class A2dpNativeCallback(adapterService: AdapterService, private val a2dpService
         address: ByteArray,
         newCodecConfig: BluetoothCodecConfig,
         qualityLevels: Array<CodecQualityLevel>,
-        currentQualityLevelId: String?,
+        currentQualityMode: Long?,
         codecsLocalCapabilities: Array<BluetoothCodecConfig>,
         codecsSelectableCapabilities: Array<BluetoothCodecConfig>,
     ) {
@@ -64,7 +64,7 @@ class A2dpNativeCallback(adapterService: AdapterService, private val a2dpService
                     codecsSelectableCapabilities.toList(),
                 ),
                 qualityLevels.toList(),
-                currentQualityLevelId,
+                currentQualityMode,
             ),
         )
     }

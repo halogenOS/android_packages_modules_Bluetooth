@@ -5,8 +5,6 @@
 
 package android.bluetooth.audioquality;
 
-import static java.util.Objects.requireNonNull;
-
 import android.annotation.FlaggedApi;
 import android.annotation.Hide;
 import android.annotation.IntRange;
@@ -14,7 +12,7 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.annotation.RequiresNoPermission;
 import android.annotation.SystemApi;
-import android.bluetooth.BluetoothUtils;
+import android.os.BadParcelableException;
 import android.os.Parcel;
 import android.os.Parcelable;
 
@@ -23,36 +21,33 @@ import com.android.bluetooth.flags.Flags;
 import java.util.Objects;
 
 /**
- * A quality level a headset can be set to on the A2DP codec it uses. The Bluetooth stack defines
- * the levels of each codec.
+ * A quality level a headset can be set to on the A2DP codec in use by that headset: one of the
+ * encoder modes run by the codec in the Bluetooth stack. {@link AudioQualityManager#setLevel} sets
+ * the headset to it.
  */
 @Hide
 @SystemApi
 @FlaggedApi(Flags.FLAG_AUDIO_QUALITY_API)
 public final class AudioQualityLevel implements Parcelable {
-    /** Bitrate the codec sends at on a level: {@link Fixed} or {@link Adaptive}. */
+    /**
+     * Bitrate the codec sends at on a level: {@link Fixed}, {@link Variable} or {@link Adaptive}.
+     */
     public abstract static class Bitrate {
-        private static final int PARCEL_NONE = 0;
         private static final int PARCEL_FIXED = 1;
-        private static final int PARCEL_ADAPTIVE = 2;
+        private static final int PARCEL_VARIABLE = 2;
+        private static final int PARCEL_ADAPTIVE = 3;
 
         private Bitrate() {}
 
         abstract void writeTo(@NonNull Parcel out);
 
-        private static void writeNullableTo(@NonNull Parcel out, @Nullable Bitrate bitrate) {
-            if (bitrate == null) {
-                out.writeInt(PARCEL_NONE);
-            } else {
-                bitrate.writeTo(out);
-            }
-        }
-
-        private static @Nullable Bitrate readFromParcel(@NonNull Parcel in) {
-            return switch (in.readInt()) {
+        private static @NonNull Bitrate readFromParcel(@NonNull Parcel in) {
+            int kind = in.readInt();
+            return switch (kind) {
                 case PARCEL_FIXED -> new Fixed(in.readInt());
+                case PARCEL_VARIABLE -> new Variable();
                 case PARCEL_ADAPTIVE -> new Adaptive();
-                default -> null;
+                default -> throw new BadParcelableException("Unknown bitrate kind " + kind);
             };
         }
 
@@ -88,6 +83,27 @@ public final class AudioQualityLevel implements Parcelable {
             }
         }
 
+        /** The codec follows the sound with its bitrate. */
+        public static final class Variable extends Bitrate {
+            @Hide
+            public Variable() {}
+
+            @Override
+            public boolean equals(@Nullable Object o) {
+                return o instanceof Variable;
+            }
+
+            @Override
+            public int hashCode() {
+                return Variable.class.hashCode();
+            }
+
+            @Override
+            void writeTo(@NonNull Parcel out) {
+                out.writeInt(PARCEL_VARIABLE);
+            }
+        }
+
         /** The codec follows the strength of the radio link with its bitrate. */
         public static final class Adaptive extends Bitrate {
             @Hide
@@ -110,61 +126,46 @@ public final class AudioQualityLevel implements Parcelable {
         }
     }
 
-    private final @NonNull String mId;
-    private final @NonNull String mName;
-    private final @Nullable Bitrate mBitrate;
+    private final long mQualityMode;
+    private final @NonNull Bitrate mBitrate;
 
     /**
-     * @param id identifies the level among the levels of its codec
-     * @param name name of the level shown to the user
-     * @param bitrate bitrate of the level, or null when the codec does not define one
+     * @param qualityMode encoder constant of the mode selected by the level
+     * @param bitrate bitrate of the level
      */
     @Hide
-    public AudioQualityLevel(@NonNull String id, @NonNull String name, @Nullable Bitrate bitrate) {
-        mId = id;
-        mName = name;
+    public AudioQualityLevel(long qualityMode, @NonNull Bitrate bitrate) {
+        mQualityMode = qualityMode;
         mBitrate = bitrate;
     }
 
     private AudioQualityLevel(@NonNull Parcel in) {
-        this(
-                requireNonNull(in.readString()),
-                requireNonNull(in.readString()),
-                Bitrate.readFromParcel(in));
+        this(in.readLong(), Bitrate.readFromParcel(in));
     }
 
-    /**
-     * Returns the id of the level. The id is the same across builds. {@link
-     * AudioQualityManager#setLevel} takes it.
-     */
+    /** Returns the encoder constant of the mode selected by the level. */
+    @Hide
     @RequiresNoPermission
-    public @NonNull String getId() {
-        return mId;
+    public long getQualityMode() {
+        return mQualityMode;
     }
 
-    /** Returns the name of the level shown to the user, as the Bluetooth stack defines it. */
+    /** Returns the bitrate of the level. */
     @RequiresNoPermission
-    public @NonNull String getName() {
-        return mName;
-    }
-
-    /** Returns the bitrate of the level, or null when the codec does not define one. */
-    @RequiresNoPermission
-    public @Nullable Bitrate getBitrate() {
+    public @NonNull Bitrate getBitrate() {
         return mBitrate;
     }
 
     @Override
     public boolean equals(@Nullable Object o) {
         return o instanceof AudioQualityLevel other
-                && mId.equals(other.mId)
-                && mName.equals(other.mName)
-                && Objects.equals(mBitrate, other.mBitrate);
+                && mQualityMode == other.mQualityMode
+                && mBitrate.equals(other.mBitrate);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(mId, mName, mBitrate);
+        return Objects.hash(mQualityMode, mBitrate);
     }
 
     @Override
@@ -174,9 +175,8 @@ public final class AudioQualityLevel implements Parcelable {
 
     @Override
     public void writeToParcel(@NonNull Parcel out, int flags) {
-        BluetoothUtils.writeStringToParcel(out, mId);
-        BluetoothUtils.writeStringToParcel(out, mName);
-        Bitrate.writeNullableTo(out, mBitrate);
+        out.writeLong(mQualityMode);
+        mBitrate.writeTo(out);
     }
 
     public static final @NonNull Creator<AudioQualityLevel> CREATOR =

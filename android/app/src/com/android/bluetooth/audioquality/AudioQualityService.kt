@@ -9,6 +9,8 @@ import android.bluetooth.BluetoothCodecType
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.audioquality.A2dpHardwareOffload
 import android.bluetooth.audioquality.AudioQuality
+import android.bluetooth.audioquality.AudioQualityLevel
+import android.bluetooth.audioquality.AudioQualityLevel.Bitrate
 import android.os.IBinder
 import android.util.Log
 import com.android.bluetooth.a2dp.A2dpService
@@ -28,7 +30,7 @@ sealed interface SetLevelResult {
     /** The device does not have an A2DP connection with a codec status. */
     data object NotConnected : SetLevelResult
 
-    /** The codec the device uses does not have a level with the id. */
+    /** The codec used by the device does not have the level. */
     data object UnknownLevel : SetLevelResult
 
     /** The level was requested from the codec, with [outcome]. */
@@ -52,9 +54,9 @@ enum class SetCodecOffloadedResult {
 
 /**
  * Lists and sets the quality levels of the A2DP codec each headset uses. It stores the level set
- * for a headset by its id, per codec, requests it again after every connection and codec change,
- * and emits the quality of each headset on every change, through a flow created for that headset.
- * It also chooses for every headset which codecs are encoded in hardware offload by the phone.
+ * for a headset by its encoder mode, per codec, requests it again after every connection and codec
+ * change, and emits the quality of each headset on every change, through a flow created for that
+ * headset. It also sets, for every headset, which codecs the phone encodes in hardware offload.
  */
 class AudioQualityService(
     private val adapterService: AdapterService,
@@ -77,18 +79,19 @@ class AudioQualityService(
     }
 
     /**
-     * Requests the level with the id [levelId] on the codec [device] uses. The level is stored for
-     * [device] and the codec unless the device cannot use it or the native stack does not accept
-     * the request.
+     * Requests [level] on the codec used by [device]. The level is stored for [device] and the
+     * codec unless the device cannot use it or the native stack returns an error for the request.
      */
-    fun setLevel(device: BluetoothDevice, levelId: String): SetLevelResult {
+    fun setLevel(device: BluetoothDevice, level: AudioQualityLevel): SetLevelResult {
         val a2dp = adapterService.a2dpService.getOrNull() ?: return SetLevelResult.NotConnected
         val report = a2dp.getCodecStatusReport(device) ?: return SetLevelResult.NotConnected
         val codecType = report.codecType ?: return SetLevelResult.NotConnected
-        val level = report.findLevel(levelId) ?: return SetLevelResult.UnknownLevel
-        val outcome = a2dp.requestQualityLevel(device, level)
+        // A level read before a codec change can share its mode with a level of the new codec.
+        val codecLevel =
+            report.qualityLevels.find { it.level == level } ?: return SetLevelResult.UnknownLevel
+        val outcome = a2dp.requestQualityLevel(device, codecLevel)
         if (outcome.keepsLevelApplicable) {
-            storage.setA2dpChosenQualityLevelId(device, codecType, levelId)
+            storage.setA2dpChosenQualityMode(device, codecType, level.qualityMode)
         }
         return SetLevelResult.Requested(outcome)
     }
@@ -140,9 +143,12 @@ class AudioQualityService(
         val a2dp = adapterService.a2dpService.getOrNull() ?: return
         val codecType = report.codecType ?: return
         val level =
-            storage.getA2dpChosenQualityLevelId(device, codecType)?.let(report::findLevel) ?: return
+            storage.getA2dpChosenQualityMode(device, codecType)?.let(report::findLevel) ?: return
         val outcome = a2dp.requestQualityLevel(device, level)
-        Log.i(TAG, "requestChosenLevel: ${level.level.id} of ${codecType.codecName}: $outcome")
+        Log.i(
+            TAG,
+            "requestChosenLevel: mode ${level.level.qualityMode} of ${codecType.codecName}: $outcome",
+        )
     }
 
     /** The audio quality shown by [report] from [a2dp], or null without a codec type. */
@@ -158,8 +164,8 @@ class AudioQualityService(
             }
         return AudioQuality(
             codecType,
-            report.qualityLevels.sortedBy { it.rank }.map { it.level },
-            report.currentQualityLevelId,
+            report.qualityLevels.map { it.level }.sortedWith(levelOrder),
+            report.currentQualityMode?.let(report::findLevel)?.level,
             hardwareOffload,
         )
     }
@@ -168,8 +174,19 @@ class AudioQualityService(
 private val CodecStatusReport.codecType: BluetoothCodecType?
     get() = codecStatus.codecConfig?.extendedCodecType
 
-private fun CodecStatusReport.findLevel(id: String): CodecQualityLevel? =
-    qualityLevels.find { it.level.id == id }
+private fun CodecStatusReport.findLevel(qualityMode: Long): CodecQualityLevel? =
+    qualityLevels.find { it.level.qualityMode == qualityMode }
+
+/**
+ * Lists levels from the highest fixed bitrate to the lowest, then the variable and then the
+ * adaptive bitrate. Codecs number their modes in different directions, so the order comes from the
+ * bitrate.
+ */
+private val levelOrder: Comparator<AudioQualityLevel> =
+    compareBy<AudioQualityLevel, Int?>(nullsLast(reverseOrder())) {
+            (it.bitrate as? Bitrate.Fixed)?.bitsPerSecond
+        }
+        .thenBy { it.bitrate is Bitrate.Adaptive }
 
 /** Whether the codec or the selectable codecs of this report differ from those of [previous]. */
 private fun CodecStatusReport.isRenegotiatedSince(previous: CodecStatusReport): Boolean =

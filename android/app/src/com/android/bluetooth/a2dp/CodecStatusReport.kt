@@ -11,11 +11,11 @@ import android.bluetooth.BluetoothCodecStatus
  * Codec status of an A2DP connection reported by the native stack, with the quality levels of the
  * codec in [BluetoothCodecStatus.getCodecConfig].
  *
- * @property currentQualityLevelId id of the level the codec runs at, or null while the codec runs
- *   at a setting that none of its levels selects
+ * @property currentQualityMode encoder mode of the level the codec runs at, or null while the codec
+ *   runs at a setting selected by none of its levels
  */
 data class CodecStatusReport(
     val codecStatus: BluetoothCodecStatus,
     val qualityLevels: List<CodecQualityLevel>,
-    val currentQualityLevelId: String?,
+    val currentQualityMode: Long?,
 )

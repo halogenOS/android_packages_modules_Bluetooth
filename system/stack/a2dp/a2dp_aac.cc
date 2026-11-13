@@ -735,22 +735,18 @@ bool A2dpCodecConfigAacSource::init() {
   return true;
 }
 
-static constexpr A2dpCodecQualityLevelEntry kAacQualityLevels[] = {
-        {.id = "constant",
-         .name = "Constant",
-         .quality_mode = static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_VBR_C),
-         .rank = 0},
-        {.id = "variable",
-         .name = "Variable",
-         .quality_mode = static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_VBR_5),
-         .rank = 1},
-};
+static constexpr int64_t kAacQualityModes[] = {
+        static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_VBR_C),
+        static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_VBR_5)};
 
 btav_a2dp_codec_quality_t A2dpCodecConfigAacSource::getQuality() const {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
-  // Without a variable bitrate on both sides, AAC runs at a constant bitrate.
+  int constant_bits_per_second = getTrackBitRate();
+  // Without a variable bitrate on both sides, AAC runs at a constant bitrate. The constant
+  // level needs the bitrate negotiated in the config.
   if (codec_selectable_capability_.codec_specific_1 ==
-      static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_CBR)) {
+              static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_CBR) ||
+      constant_bits_per_second <= 0) {
     return {};
   }
   // The encoder runs every variable bitrate mode other than VBR_C at a variable bitrate.
@@ -759,10 +755,14 @@ btav_a2dp_codec_quality_t A2dpCodecConfigAacSource::getQuality() const {
           codec_config_.codec_specific_1 == constant
                   ? constant
                   : static_cast<int64_t>(AacEncoderBitrateMode::AACENC_BR_MODE_VBR_5);
-  return A2DP_BuildCodecQuality(kAacQualityLevels, running_quality_mode,
-                                [](const A2dpCodecQualityLevelEntry& entry) {
-                                  return entry.toLevel(entry.quality_mode, std::nullopt);
-                                });
+  btav_a2dp_fixed_bitrate_t constant_bitrate{.bits_per_second = constant_bits_per_second};
+  return A2DP_BuildCodecQuality(kAacQualityModes, running_quality_mode, [&](int64_t quality_mode) {
+    return btav_a2dp_codec_quality_level_t{
+            .quality_mode = quality_mode,
+            .codec_specific_1 = quality_mode,
+            .bitrate = quality_mode == constant ? btav_a2dp_quality_bitrate_t{constant_bitrate}
+                                                : btav_a2dp_variable_bitrate_t{}};
+  });
 }
 
 bool A2dpCodecConfigAacSource::useRtpHeaderMarkerBit() const { return true; }

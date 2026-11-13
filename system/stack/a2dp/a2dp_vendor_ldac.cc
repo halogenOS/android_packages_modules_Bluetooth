@@ -583,28 +583,20 @@ bool A2dpCodecConfigLdacSource::init() {
   return true;
 }
 
-static constexpr A2dpCodecQualityLevelEntry kLdacQualityLevels[] = {
-        {.id = "quality", .name = "Quality", .quality_mode = A2DP_LDAC_QUALITY_HIGH, .rank = 0},
-        {.id = "balanced", .name = "Balanced", .quality_mode = A2DP_LDAC_QUALITY_MID, .rank = 1},
-        {.id = "connection",
-         .name = "Connection",
-         .quality_mode = A2DP_LDAC_QUALITY_LOW,
-         .rank = 2},
-        {.id = "best_effort",
-         .name = "Best effort",
-         .quality_mode = A2DP_LDAC_QUALITY_ABR,
-         .rank = 3},
-};
+static constexpr int64_t kLdacQualityModes[] = {A2DP_LDAC_QUALITY_HIGH, A2DP_LDAC_QUALITY_MID,
+                                                A2DP_LDAC_QUALITY_LOW, A2DP_LDAC_QUALITY_ABR};
 
 btav_a2dp_codec_quality_t A2dpCodecConfigLdacSource::getQuality() const {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
   int samplerate = A2DP_GetTrackSampleRate(ota_codec_config_.data());
   return A2DP_BuildCodecQuality(
-          kLdacQualityLevels, a2dp_vendor_ldac_running_quality_mode(codec_config_.codec_specific_1),
-          [samplerate](const A2dpCodecQualityLevelEntry& entry) {
-            int quality_mode_index = static_cast<int>(entry.quality_mode);
-            return entry.toLevel(A2DP_LdacCodecSpecific1OfQualityMode(quality_mode_index),
-                                 ldacQualityLevelBitrate(quality_mode_index, samplerate));
+          kLdacQualityModes, a2dp_vendor_ldac_running_quality_mode(codec_config_.codec_specific_1),
+          [samplerate](int64_t quality_mode) {
+            int quality_mode_index = static_cast<int>(quality_mode);
+            return btav_a2dp_codec_quality_level_t{
+                    .quality_mode = quality_mode,
+                    .codec_specific_1 = A2DP_LdacCodecSpecific1OfQualityMode(quality_mode_index),
+                    .bitrate = ldacQualityLevelBitrate(quality_mode_index, samplerate)};
           });
 }
 

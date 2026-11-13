@@ -1363,21 +1363,11 @@ static btav_a2dp_quality_bitrate_t lhdcV5QualityLevelBitrate(uint8_t quality_mod
   return btav_a2dp_fixed_bitrate_t{.bits_per_second = lhdcV5QualityModeBitRate(quality_mode)};
 }
 
-static constexpr A2dpCodecQualityLevelEntry kLhdcV5QualityLevels[] = {
-        {.id = "high_1", .name = "High 1", .quality_mode = A2DP_LHDC_QUALITY_HIGH1, .rank = 0},
-        {.id = "high", .name = "High", .quality_mode = A2DP_LHDC_QUALITY_HIGH, .rank = 1},
-        {.id = "mid", .name = "Mid", .quality_mode = A2DP_LHDC_QUALITY_MID, .rank = 2},
-        {.id = "low", .name = "Low", .quality_mode = A2DP_LHDC_QUALITY_LOW, .rank = 3},
-        {.id = "low_4", .name = "Low 4", .quality_mode = A2DP_LHDC_QUALITY_LOW4, .rank = 4},
-        {.id = "low_3", .name = "Low 3", .quality_mode = A2DP_LHDC_QUALITY_LOW3, .rank = 5},
-        {.id = "low_2", .name = "Low 2", .quality_mode = A2DP_LHDC_QUALITY_LOW2, .rank = 6},
-        {.id = "low_1", .name = "Low 1", .quality_mode = A2DP_LHDC_QUALITY_LOW1, .rank = 7},
-        {.id = "low_0", .name = "Low 0", .quality_mode = A2DP_LHDC_QUALITY_LOW0, .rank = 8},
-        {.id = "best_effort",
-         .name = "Best effort",
-         .quality_mode = A2DP_LHDC_QUALITY_ABR,
-         .rank = 9},
-};
+static constexpr int64_t kLhdcV5QualityModes[] = {A2DP_LHDC_QUALITY_HIGH1, A2DP_LHDC_QUALITY_HIGH,
+                                                  A2DP_LHDC_QUALITY_MID,   A2DP_LHDC_QUALITY_LOW,
+                                                  A2DP_LHDC_QUALITY_LOW4,  A2DP_LHDC_QUALITY_LOW3,
+                                                  A2DP_LHDC_QUALITY_LOW2,  A2DP_LHDC_QUALITY_LOW1,
+                                                  A2DP_LHDC_QUALITY_LOW0,  A2DP_LHDC_QUALITY_ABR};
 
 btav_a2dp_codec_quality_t A2dpCodecConfigLhdcV5Source::getQuality() const {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
@@ -1389,17 +1379,18 @@ btav_a2dp_codec_quality_t A2dpCodecConfigLhdcV5Source::getQuality() const {
   if (!range) {
     return {};
   }
-  return A2DP_BuildCodecQuality(kLhdcV5QualityLevels,
-                                lhdcV5RunningQualityMode(codec_config_.codec_specific_1),
-                                [&range](const A2dpCodecQualityLevelEntry& entry)
-                                        -> std::optional<btav_a2dp_codec_quality_level_t> {
-                                  uint8_t quality_mode = static_cast<uint8_t>(entry.quality_mode);
-                                  if (!range->allows(quality_mode)) {
-                                    return std::nullopt;
-                                  }
-                                  return entry.toLevel(A2DP_LHDC_QUALITY_MAGIC_NUM | quality_mode,
-                                                       lhdcV5QualityLevelBitrate(quality_mode));
-                                });
+  return A2DP_BuildCodecQuality(
+          kLhdcV5QualityModes, lhdcV5RunningQualityMode(codec_config_.codec_specific_1),
+          [&range](int64_t quality_mode) -> std::optional<btav_a2dp_codec_quality_level_t> {
+            uint8_t mode = static_cast<uint8_t>(quality_mode);
+            if (!range->allows(mode)) {
+              return std::nullopt;
+            }
+            return btav_a2dp_codec_quality_level_t{
+                    .quality_mode = quality_mode,
+                    .codec_specific_1 = A2DP_LHDC_QUALITY_MAGIC_NUM | mode,
+                    .bitrate = lhdcV5QualityLevelBitrate(mode)};
+          });
 }
 
 static std::string lhdcV5_sampleRate_toString(uint8_t value) {
