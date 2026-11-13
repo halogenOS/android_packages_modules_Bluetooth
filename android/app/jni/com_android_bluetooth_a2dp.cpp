@@ -528,6 +528,17 @@ static jboolean setCodecConfigPreferenceNative(JNIEnv* env, jobject object, jbyt
   return status ? JNI_TRUE : JNI_FALSE;
 }
 
+static void setCodecOffloadingPreferenceNative(JNIEnv* env, jobject object,
+                                               jobjectArray codecOffloadingArray) {
+  std::shared_lock<std::shared_timed_mutex> lock(interface_mutex);
+  std::vector<btav_a2dp_codec_config_t> codec_offloading =
+          prepareCodecPreferences(env, object, codecOffloadingArray);
+
+  log::info("{}", btav_a2dp_codec_config_t::PrintCodecs(codec_offloading));
+
+  btif_av_source_set_offloading_preference(std::move(codec_offloading));
+}
+
 int register_com_android_bluetooth_a2dp(JNIEnv* env) {
   const JNINativeMethod methods[] = {
           {"initNative",
@@ -543,6 +554,8 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
           {"setActiveDeviceNative", "([B)Z", (void*)setActiveDeviceNative},
           {"setCodecConfigPreferenceNative", "([B[Landroid/bluetooth/BluetoothCodecConfig;)Z",
            (void*)setCodecConfigPreferenceNative},
+          {"setCodecOffloadingPreferenceNative", "([Landroid/bluetooth/BluetoothCodecConfig;)V",
+           (void*)setCodecOffloadingPreferenceNative},
   };
   const int result =
           REGISTER_NATIVE_METHODS(env, "com/android/bluetooth/a2dp/A2dpNativeInterface", methods);

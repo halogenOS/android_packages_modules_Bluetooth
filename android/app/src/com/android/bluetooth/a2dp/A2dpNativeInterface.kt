@@ -110,6 +110,16 @@ class A2dpNativeInterface(
         return setCodecConfigPreferenceNative(getByteAddress(device), codecConfigArray)
     }
 
+    /**
+     * Replaces the codecs allowed in hardware offload by the native stack, first given to [init]. A
+     * stream that plays with an affected codec switches encoder.
+     *
+     * @param codecConfigOffloading the codecs allowed to offload
+     */
+    fun setCodecOffloadingPreference(codecConfigOffloading: Array<BluetoothCodecConfig>) {
+        setCodecOffloadingPreferenceNative(codecConfigOffloading)
+    }
+
     private fun getByteAddress(device: BluetoothDevice?): ByteArray {
         if (device == null) {
             return Util.getBytesFromAddress("00:00:00:00:00:00")
@@ -139,4 +149,8 @@ class A2dpNativeInterface(
         address: ByteArray,
         codecConfigArray: Array<BluetoothCodecConfig>,
     ): Boolean
+
+    private external fun setCodecOffloadingPreferenceNative(
+        codecConfigOffloading: Array<BluetoothCodecConfig>
+    )
 }

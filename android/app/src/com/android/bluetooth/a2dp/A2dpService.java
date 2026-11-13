@@ -66,6 +66,7 @@ import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -81,6 +82,7 @@ public class A2dpService extends ConnectableProfile {
 
     private final A2dpNativeInterface mNativeInterface;
     private final A2dpCodecConfig mA2dpCodecConfig;
+    private final CodecOffloadChoice mCodecOffloadChoice;
     private final AudioManager mAudioManager;
     private final ActiveDeviceManager mActiveDeviceManager;
     private final CompanionDeviceManager mCompanionDeviceManager;
@@ -148,11 +150,16 @@ public class A2dpService extends ConnectableProfile {
         Log.i(TAG, "Max connected audio devices set to " + mMaxConnectedAudioDevices);
 
         mA2dpCodecConfig = new A2dpCodecConfig(this, mNativeInterface, mAudioManager);
+        mCodecOffloadChoice =
+                new CodecOffloadChoice(
+                        storage,
+                        mNativeInterface,
+                        Arrays.asList(mA2dpCodecConfig.codecConfigOffloading()));
 
         mNativeInterface.init(
                 mMaxConnectedAudioDevices,
                 mA2dpCodecConfig.codecConfigPriorities(),
-                mA2dpCodecConfig.codecConfigOffloading());
+                mCodecOffloadChoice.offloadedCodecs());
 
         mA2dpOffloadEnabled = getAdapterService().isA2dpOffloadEnabled();
         Log.d(TAG, "A2DP offload flag set to " + mA2dpOffloadEnabled);
@@ -714,6 +721,11 @@ public class A2dpService extends ConnectableProfile {
             return CodecConfigRequestResult.NOT_CONNECTED;
         }
         return mA2dpCodecConfig.requestQualityLevel(device, codecStatus, level);
+    }
+
+    /** Returns the choice of the codecs encoded in hardware offload. */
+    public CodecOffloadChoice getCodecOffloadChoice() {
+        return mCodecOffloadChoice;
     }
 
     /** Registers a listener for the codec status of each connected device. */
@@ -1382,6 +1394,8 @@ public class A2dpService extends ConnectableProfile {
             for (BluetoothCodecConfig codecConfig : mA2dpCodecConfig.codecConfigOffloading()) {
                 ProfileService.println(sb, "  " + codecConfig);
             }
+            ProfileService.println(
+                    sb, "offloadedCodecTypes: " + mCodecOffloadChoice.getOffloadedCodecTypes());
         }
         for (A2dpStateMachine sm : mStateMachines.values()) {
             sm.dump(sb);

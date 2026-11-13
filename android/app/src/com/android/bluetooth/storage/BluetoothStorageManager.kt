@@ -548,6 +548,15 @@ constructor(
             builder.putDevices(device.address, deviceBuilder.build()).build()
         }
 
+    /** Gets whether each codec is chosen for hardware offload, keyed by codec id. */
+    fun getA2dpCodecOffloaded(): Map<Long, Boolean> = currentStorage.a2DpCodecOffloadedMap
+
+    fun setA2dpCodecOffloaded(codecType: BluetoothCodecType, offloaded: Boolean) =
+        dataStore.blockingUpdateData { storage ->
+            eventLog.logi(TAG, "a2dp hardware offload of ${codecType.codecName} is $offloaded")
+            storage.toBuilder().putA2DpCodecOffloaded(codecType.codecId, offloaded).build()
+        }
+
     fun getPhonebookAccessPermission(device: BluetoothDevice): Int {
         val permissions = currentStorage.devicesMap[device.address]?.permissions
         val status = if (permissions?.hasPhonebook() == true) permissions.phonebook else null

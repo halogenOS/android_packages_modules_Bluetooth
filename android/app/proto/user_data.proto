@@ -64,6 +64,15 @@ message UserStorage {
   reserved 2;  // previously current_connection_number
   repeated string active_a2dp_devices = 3;
   repeated string active_hfp_devices = 4;
+
+  // Whether the A2DP stack encodes each codec in hardware offload, as last
+  // chosen, keyed by BluetoothCodecType#getCodecId. The choice applies to every
+  // device. A codec without an entry follows the device default in
+  // persist.bluetooth.a2dp_offload.cap.
+  //
+  // Field numbers from 1000 on are outside the range used by upstream for fields
+  // added to this message later.
+  map<int64 /* codec id */, bool /* offloaded */> a2dp_codec_offloaded = 1000;
 }
 
 message Device {
