@@ -61,6 +61,7 @@ struct source_codec_index source_codec_index;
 struct start_session start_session;
 struct supports_codec supports_codec;
 struct update_codec_offloading_capabilities update_codec_offloading_capabilities;
+struct update_codec_offloading_preference update_codec_offloading_preference;
 
 }  // namespace audio_hal_interface_a2dp_encoding
 }  // namespace mock
@@ -86,6 +87,9 @@ std::optional<btav_a2dp_codec_index_t> sink_codec_index::return_value = std::nul
 std::optional<btav_a2dp_codec_index_t> source_codec_index::return_value = std::nullopt;
 bool supports_codec::return_value = false;
 bool update_codec_offloading_capabilities::return_value = false;
+bluetooth::audio::a2dp::OffloadingPreferenceUpdate
+        update_codec_offloading_preference::return_value =
+                bluetooth::audio::a2dp::OffloadingPreferenceUpdate::kFailed;
 
 }  // namespace audio_hal_interface_a2dp_encoding
 }  // namespace mock
@@ -198,6 +202,12 @@ bool update_codec_offloading_capabilities(
   inc_func_call_count(__func__);
   return test::mock::audio_hal_interface_a2dp_encoding::update_codec_offloading_capabilities(
           framework_preference, supports_a2dp_hw_offload_v2);
+}
+OffloadingPreferenceUpdate update_codec_offloading_preference(
+        const std::vector<btav_a2dp_codec_config_t>& framework_preference) {
+  inc_func_call_count(__func__);
+  return test::mock::audio_hal_interface_a2dp_encoding::update_codec_offloading_preference(
+          framework_preference);
 }
 
 }  // namespace bluetooth::audio::a2dp

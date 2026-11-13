@@ -106,6 +106,10 @@ BtStatus btif_av_source_set_silence_device(const RawAddress& peer_address, bool 
 BtStatus btif_av_source_set_active_device(const RawAddress& peer_address);
 BtStatus btif_av_source_set_codec_config_preference(
         const RawAddress& peer_address, std::vector<btav_a2dp_codec_config_t> codec_preferences);
+// Replaces the codecs allowed to offload, first given to btif_av_source_init.
+// A playing stream that uses an affected codec switches encoder.
+void btif_av_source_set_offloading_preference(
+        std::vector<btav_a2dp_codec_config_t> offloading_preference);
 void btif_av_source_set_low_latency_codec(bool is_low_latency);
 void btif_av_source_cleanup();
 

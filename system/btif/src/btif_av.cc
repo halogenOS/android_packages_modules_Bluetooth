@@ -29,6 +29,7 @@
 #include <frameworks/proto_logging/stats/enums/bluetooth/a2dp/enums.pb.h>
 #include <frameworks/proto_logging/stats/enums/bluetooth/enums.pb.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -429,6 +430,16 @@ public:
             std::promise<BtStatus> complete_promise);
   void Cleanup();
 
+  /**
+   * Replaces the codecs allowed to offload by the framework. When the codec
+   * used by the active peer moves between hardware offload and software
+   * encoding, the session with the active peer restarts, so the stream
+   * switches encoder. A list refused by the HAL interface is dropped.
+   *
+   * @param offloading_preference the codecs allowed to offload
+   */
+  void UpdateOffloadingPreference(std::vector<btav_a2dp_codec_config_t> offloading_preference);
+
   btav_source_callbacks_t* Callbacks() { return callbacks_; }
   bool Enabled() const { return enabled_; }
   bool A2dpOffloadEnabled() const { return a2dp_offload_enabled_; }
@@ -638,6 +649,7 @@ private:
   btav_source_callbacks_t* callbacks_;
   bool enabled_;
   bool a2dp_offload_enabled_;
+  std::vector<btav_a2dp_codec_config_t> offloading_preference_;
   int max_connected_peers_;
   std::map<RawAddress, BtifAvPeer*> peers_;
   std::set<RawAddress> silenced_peers_;
@@ -1199,6 +1211,7 @@ void BtifAvSource::Init(btav_source_callbacks_t* callbacks, int max_connected_au
             vsc_cb.version_supported >= 0x0104 && vsc_cb.a2dp_offload_v2_support;
     bluetooth::audio::a2dp::update_codec_offloading_capabilities(offloading_preference,
                                                                  supports_a2dp_hw_offload_v2);
+    offloading_preference_ = offloading_preference;
   }
 
   bta_av_co_init(codec_priorities, supported_codecs);
@@ -1211,6 +1224,50 @@ void BtifAvSource::Init(btav_source_callbacks_t* callbacks, int max_connected_au
   enabled_ = true;
   btif_enable_service(BTA_A2DP_SOURCE_SERVICE_ID);
   complete_promise.set_value(BtifStatus());
+}
+
+static bool ContainsCodec(const std::vector<btav_a2dp_codec_config_t>& codecs,
+                          btav_a2dp_codec_index_t codec_index) {
+  return std::any_of(codecs.begin(), codecs.end(),
+                     [codec_index](const btav_a2dp_codec_config_t& codec) {
+                       return codec.codec_type == codec_index;
+                     });
+}
+
+void BtifAvSource::UpdateOffloadingPreference(
+        std::vector<btav_a2dp_codec_config_t> offloading_preference) {
+  if (!enabled_ || !a2dp_offload_enabled_) {
+    log::info("A2DP offload is not enabled");
+    return;
+  }
+
+  switch (bluetooth::audio::a2dp::update_codec_offloading_preference(offloading_preference)) {
+    case bluetooth::audio::a2dp::OffloadingPreferenceUpdate::kApplied:
+      break;
+    case bluetooth::audio::a2dp::OffloadingPreferenceUpdate::kAppliesAfterRestart:
+      log::info("the offloaded codecs change after the next start of Bluetooth");
+      return;
+    case bluetooth::audio::a2dp::OffloadingPreferenceUpdate::kFailed:
+      log::error("the audio HAL interface refused the offloaded codecs {}",
+                 btav_a2dp_codec_config_t::PrintCodecs(offloading_preference));
+      return;
+  }
+  std::vector<btav_a2dp_codec_config_t> previous_preference =
+          std::exchange(offloading_preference_, std::move(offloading_preference));
+
+  const A2dpCodecConfig* current_codec = bta_av_get_a2dp_current_codec();
+  if (active_peer_.IsEmpty() || current_codec == nullptr) {
+    return;
+  }
+  btav_a2dp_codec_index_t codec_index = current_codec->codecIndex();
+  if (ContainsCodec(previous_preference, codec_index) ==
+      ContainsCodec(offloading_preference_, codec_index)) {
+    return;
+  }
+
+  log::info("restart the session with {} to switch the encoder for {}", active_peer_,
+            A2DP_CodecIndexStr(codec_index));
+  btif_a2dp_source_restart_session(active_peer_, active_peer_, std::promise<void>());
 }
 
 void BtifAvSource::Cleanup() {
@@ -3777,6 +3834,13 @@ BtStatus btif_av_source_set_codec_config_preference(
   }
 
   return status;
+}
+
+void btif_av_source_set_offloading_preference(
+        std::vector<btav_a2dp_codec_config_t> offloading_preference) {
+  do_in_main_thread(base::BindOnce(&BtifAvSource::UpdateOffloadingPreference,
+                                   base::Unretained(&btif_av_source),
+                                   std::move(offloading_preference)));
 }
 
 void btif_av_source_set_low_latency_codec(bool is_low_latency) {

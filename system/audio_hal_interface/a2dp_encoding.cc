@@ -68,6 +68,16 @@ bool update_codec_offloading_capabilities(
                                                           supports_a2dp_hw_offload_v2);
 }
 
+OffloadingPreferenceUpdate update_codec_offloading_preference(
+        const std::vector<btav_a2dp_codec_config_t>& framework_preference) {
+  if (HalVersionManager::GetHalTransport() == BluetoothAudioHalTransport::HIDL) {
+    return hidl::a2dp::update_codec_offloading_preference(framework_preference)
+                   ? OffloadingPreferenceUpdate::kApplied
+                   : OffloadingPreferenceUpdate::kFailed;
+  }
+  return aidl::a2dp::update_codec_offloading_preference(framework_preference);
+}
+
 // Check if new bluetooth_audio is enabled
 bool is_hal_enabled() {
   if (HalVersionManager::GetHalTransport() == BluetoothAudioHalTransport::HIDL) {

@@ -92,6 +92,22 @@ bool update_codec_offloading_capabilities(
         const std::vector<btav_a2dp_codec_config_t>& framework_preference,
         bool supports_a2dp_hw_offload_v2);
 
+// When a new list of codecs allowed to offload by the framework applies.
+enum class OffloadingPreferenceUpdate {
+  // The next setup_codec uses the new list.
+  kApplied,
+  // The provider info loaded by update_codec_offloading_capabilities
+  // selects the offloaded codecs until Bluetooth restarts.
+  kAppliesAfterRestart,
+  // The HAL interface does not accept the list.
+  kFailed,
+};
+
+// Replaces the codecs allowed to offload by the framework, first given to
+// update_codec_offloading_capabilities.
+OffloadingPreferenceUpdate update_codec_offloading_preference(
+        const std::vector<btav_a2dp_codec_config_t>& framework_preference);
+
 // Check if new bluetooth_audio is enabled
 bool is_hal_enabled();
 

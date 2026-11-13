@@ -79,6 +79,13 @@ public:
   bool SupportsCodec(btav_a2dp_codec_index_t codec_index) const;
 
   /***
+   * Removes every source codec with a standard codec index that
+   * framework_preference does not contain, so the stack encodes it in
+   * software. Vendor codecs with an extension index stay.
+   ***/
+  void RemoveSourceCodecsNotIn(const std::vector<btav_a2dp_codec_config_t>& framework_preference);
+
+  /***
    * Return the A2DP capabilities for the selected codec.
    * Returns true if the codec is supported, false otherwise.
    ***/

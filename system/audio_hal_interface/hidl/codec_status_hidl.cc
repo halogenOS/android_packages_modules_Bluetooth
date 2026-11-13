@@ -489,6 +489,10 @@ bool UpdateOffloadingCapabilities(
         const std::vector<btav_a2dp_codec_config_t>& framework_preference) {
   audio_hal_capabilities = BluetoothAudioSinkClientInterface::GetAudioCapabilities(
           SessionType::A2DP_HARDWARE_OFFLOAD_DATAPATH);
+  return UpdateOffloadingPreference(framework_preference);
+}
+
+bool UpdateOffloadingPreference(const std::vector<btav_a2dp_codec_config_t>& framework_preference) {
   uint32_t codec_type_masks = static_cast<uint32_t>(CodecType::UNKNOWN);
   for (auto preference : framework_preference) {
     switch (preference.codec_type) {

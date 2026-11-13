@@ -79,7 +79,23 @@ bool update_codec_offloading_capabilities(
   /* Load the provider information if supported by the HAL. */
   provider_info = ::bluetooth::audio::aidl::a2dp::ProviderInfo::GetProviderInfo(
           supports_a2dp_hw_offload_v2);
+  if (provider_info != nullptr) {
+    provider_info->RemoveSourceCodecsNotIn(framework_preference);
+  }
   return ::bluetooth::audio::aidl::a2dp::codec::UpdateOffloadingCapabilities(framework_preference);
+}
+
+::bluetooth::audio::a2dp::OffloadingPreferenceUpdate update_codec_offloading_preference(
+        const std::vector<btav_a2dp_codec_config_t>& framework_preference) {
+  using ::bluetooth::audio::a2dp::OffloadingPreferenceUpdate;
+  // The codec objects and local endpoints are built from the provider info
+  // when A2DP starts, so a new list applies only after a restart.
+  if (provider_info != nullptr) {
+    return OffloadingPreferenceUpdate::kAppliesAfterRestart;
+  }
+  return ::bluetooth::audio::aidl::a2dp::codec::UpdateOffloadingPreference(framework_preference)
+                 ? OffloadingPreferenceUpdate::kApplied
+                 : OffloadingPreferenceUpdate::kFailed;
 }
 
 // Checking if new bluetooth_audio is enabled

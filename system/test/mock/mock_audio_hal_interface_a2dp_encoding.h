@@ -323,6 +323,23 @@ struct update_codec_offloading_capabilities {
 };
 extern struct update_codec_offloading_capabilities update_codec_offloading_capabilities;
 
+// Name: update_codec_offloading_preference
+// Params: const std::vector<btav_a2dp_codec_config_t>& framework_preference
+// Return: bluetooth::audio::a2dp::OffloadingPreferenceUpdate
+struct update_codec_offloading_preference {
+  static bluetooth::audio::a2dp::OffloadingPreferenceUpdate return_value;
+  std::function<bluetooth::audio::a2dp::OffloadingPreferenceUpdate(
+          const std::vector<btav_a2dp_codec_config_t>& framework_preference)>
+          body{[](const std::vector<btav_a2dp_codec_config_t>& /* framework_preference */) {
+            return return_value;
+          }};
+  bluetooth::audio::a2dp::OffloadingPreferenceUpdate operator()(
+          const std::vector<btav_a2dp_codec_config_t>& framework_preference) {
+    return body(framework_preference);
+  }
+};
+extern struct update_codec_offloading_preference update_codec_offloading_preference;
+
 }  // namespace audio_hal_interface_a2dp_encoding
 }  // namespace mock
 }  // namespace test

@@ -22,6 +22,7 @@
 #include <bluetooth/log.h>
 #include <com_android_bluetooth_flags.h>
 
+#include <algorithm>
 #include <optional>
 #include <vector>
 
@@ -310,6 +311,20 @@ std::optional<const char*> ProviderInfo::CodecIndexStr(btav_a2dp_codec_index_t c
 
 bool ProviderInfo::SupportsCodec(btav_a2dp_codec_index_t codec_index) const {
   return assigned_codec_indexes.find(codec_index) != assigned_codec_indexes.end();
+}
+
+void ProviderInfo::RemoveSourceCodecsNotIn(
+        const std::vector<btav_a2dp_codec_config_t>& framework_preference) {
+  std::erase_if(assigned_codec_indexes, [&framework_preference](const auto& assigned) {
+    btav_a2dp_codec_index_t index = assigned.first;
+    bool is_standard_source = index >= BTAV_A2DP_CODEC_INDEX_SOURCE_MIN &&
+                              index < BTAV_A2DP_CODEC_INDEX_SOURCE_EXT_MIN;
+    return is_standard_source &&
+           std::none_of(framework_preference.begin(), framework_preference.end(),
+                        [index](const btav_a2dp_codec_config_t& codec) {
+                          return codec.codec_type == index;
+                        });
+  });
 }
 
 bool ProviderInfo::CodecCapabilities(btav_a2dp_codec_index_t codec_index,

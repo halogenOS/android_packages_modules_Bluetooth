@@ -251,6 +251,11 @@ bool update_codec_offloading_capabilities(
   return false;
 }
 
+OffloadingPreferenceUpdate update_codec_offloading_preference(
+        const std::vector<btav_a2dp_codec_config_t>& /*framework_preference*/) {
+  return OffloadingPreferenceUpdate::kFailed;
+}
+
 // Checking if new bluetooth_audio is enabled
 bool is_hal_enabled() { return true; }
 
