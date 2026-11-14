@@ -34,6 +34,7 @@
 using ::android::base::StringPrintf;
 using ::android::bluetooth::audio::utils::FrameCount;
 using ::android::bluetooth::audio::utils::GetAudioParamString;
+using ::android::bluetooth::audio::utils::MixerAlignedFrameCount;
 using ::android::bluetooth::audio::utils::ParseAudioParams;
 
 namespace {
@@ -817,7 +818,7 @@ int adev_open_output_stream(struct audio_hw_device* dev, audio_io_handle_t /*han
     out->is_low_latency_ = true;
   }
 
-  out->frames_count_ = FrameCount(out->preferred_data_interval_us, out->sample_rate_);
+  out->frames_count_ = MixerAlignedFrameCount(out->preferred_data_interval_us, out->sample_rate_);
 
   out->frames_rendered_ = 0;
   out->frames_presented_ = 0;

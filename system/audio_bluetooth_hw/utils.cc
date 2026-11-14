@@ -59,6 +59,14 @@ size_t FrameCount(uint64_t microseconds, uint32_t sample_rate) {
   return (microseconds * sample_rate) / 1000000;
 }
 
+size_t MixerAlignedFrameCount(uint64_t microseconds, uint32_t sample_rate) {
+  // Equals the rounding of mNormalFrameCount in PlaybackThread::readOutputParameters_l of
+  // AudioFlinger, which warns "AudioMixer requires multiples of 16 frames".
+  constexpr size_t kMixerBlockFrames = 16;
+  const size_t frames = FrameCount(microseconds, sample_rate);
+  return (frames + kMixerBlockFrames - 1) / kMixerBlockFrames * kMixerBlockFrames;
+}
+
 }  // namespace utils
 }  // namespace audio
 }  // namespace bluetooth

@@ -41,6 +41,12 @@ std::unordered_map<std::string, std::string> ParseAudioParams(const std::string&
 std::string GetAudioParamString(std::unordered_map<std::string, std::string>& params_map);
 
 size_t FrameCount(uint64_t microseconds, uint32_t sample_rate);
+
+// Returns FrameCount() rounded up to a whole number of 16-frame AudioMixer blocks. AudioFlinger
+// rounds its normal mix buffer (20 ms by default) up to whole blocks. An output buffer at least
+// that long and not rounded the same way is smaller than the mix buffer, and AudioFlinger then
+// mixes it through a FastMixer in float. Shorter buffers get the FastMixer either way.
+size_t MixerAlignedFrameCount(uint64_t microseconds, uint32_t sample_rate);
 }  // namespace utils
 }  // namespace audio
 }  // namespace bluetooth
