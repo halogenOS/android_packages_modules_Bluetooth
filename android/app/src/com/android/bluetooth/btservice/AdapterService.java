@@ -1101,6 +1101,7 @@ public class AdapterService extends Service {
         mActiveDeviceManager.start();
 
         mAudioQualityService = new AudioQualityService(this, mStorage);
+        mAudioQualityService.start();
 
         mCompanionManager = new CompanionManager(this);
 
@@ -4363,11 +4364,6 @@ public class AdapterService extends Service {
     @Nullable
     IBinder getDistanceMeasurement() {
         return mGattService == null ? null : mGattService.getDistanceMeasurement();
-    }
-
-    @Nullable
-    IBinder getAudioQuality() {
-        return mAudioQualityService == null ? null : mAudioQualityService.getBinder();
     }
 
     void getProfile(int id, IBluetoothProfileCallback callback) {

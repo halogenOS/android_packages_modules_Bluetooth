@@ -3,6 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package android.bluetooth.audioquality;
+package com.android.bluetooth.audioquality.aidl;
 
-parcelable AudioQualityLevel;
+parcelable AudioQuality;

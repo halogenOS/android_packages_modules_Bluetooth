@@ -11,16 +11,17 @@ import android.annotation.RequiresPermission
 import android.bluetooth.BluetoothCodecType
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothStatusCodes
-import android.bluetooth.audioquality.AudioQuality
-import android.bluetooth.audioquality.AudioQualityLevel
-import android.bluetooth.audioquality.IAudioQuality
-import android.bluetooth.audioquality.IAudioQualityFlow
 import android.content.AttributionSource
 import android.content.Context
 import android.media.AudioFormat
 import com.android.bluetooth.Util
 import com.android.bluetooth.Util.callerIsSystemOrActiveOrManagedUser
 import com.android.bluetooth.a2dp.CodecConfigRequestResult
+import com.android.bluetooth.audioquality.aidl.AudioQuality
+import com.android.bluetooth.audioquality.aidl.AudioQualityLevel
+import com.android.bluetooth.audioquality.aidl.IAudioQuality
+import com.android.bluetooth.audioquality.aidl.IAudioQualityFlow
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "AudioQualityBinder"
 
@@ -31,14 +32,40 @@ private enum class CallerCheck {
     MISSING_CONNECT_PERMISSION,
 }
 
-/** Binder of [AudioQualityService]. Each call checks the caller, then calls the service. */
-internal class AudioQualityBinder(private val context: Context, service: AudioQualityService) :
-    IAudioQuality.Stub() {
-    @Volatile private var service: AudioQualityService? = service
+/**
+ * Binder of [AudioQualityBinderService]. Each call checks the caller, then calls the
+ * [AudioQualityService] attached by the running Bluetooth stack. The flow for each headset lasts as
+ * long as the binder, so a flow collected while the stack is off emits once the stack runs.
+ */
+internal class AudioQualityBinder(private val context: Context) : IAudioQuality.Stub() {
+    /** The service of the running Bluetooth stack, or null while the stack is off. */
+    @Volatile private var service: AudioQualityService? = null
 
-    fun cleanup() {
-        service = null
+    private val flows = ConcurrentHashMap<BluetoothDevice, AudioQualityFlow>()
+
+    /** Makes every call go to [service], the service of the Bluetooth stack that starts. */
+    fun attach(service: AudioQualityService) {
+        this.service = service
+        publishEach(service::getQuality)
     }
+
+    /** Ends the calls to the service of the Bluetooth stack that stops. Every flow emits null. */
+    fun detach() {
+        service = null
+        publishEach { null }
+    }
+
+    /**
+     * Emits [quality] to the flow for [device], when a caller got that flow. A flow being created
+     * reads the current quality first, and this call waits for that.
+     */
+    fun publish(device: BluetoothDevice, quality: AudioQuality?) {
+        flows.computeIfPresent(device) { _, flow -> flow.apply { publish(quality) } }
+    }
+
+    /** Emits to the flow for each headset the quality [readQuality] returns for that headset. */
+    fun publishEach(readQuality: (BluetoothDevice) -> AudioQuality?) =
+        flows.forEach { (device, flow) -> flow.publish(readQuality(device)) }
 
     /**
      * Checks the caller. A caller without [BLUETOOTH_PRIVILEGED] gets a [SecurityException]. The
@@ -56,28 +83,42 @@ internal class AudioQualityBinder(private val context: Context, service: AudioQu
         return CallerCheck.ALLOWED
     }
 
+    /**
+     * Returns the status code that [call] returns from the service of the running stack, for a
+     * caller the check allows. Returns the status code of the rejection for any other caller.
+     */
+    @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
+    private inline fun callIfAllowed(
+        source: AttributionSource,
+        method: String,
+        call: AudioQualityService.() -> Int,
+    ): Int =
+        when (checkCaller(source, method)) {
+            CallerCheck.ALLOWED ->
+                service?.call() ?: BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED
+            CallerCheck.NOT_ALLOWED_FOR_USER -> BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED
+            CallerCheck.MISSING_CONNECT_PERMISSION ->
+                BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION
+        }
+
+    /** Returns what [read] returns for a caller the check allows, and null for any other caller. */
+    @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
+    private inline fun <T : Any> readIfAllowed(
+        source: AttributionSource,
+        method: String,
+        read: () -> T?,
+    ): T? = if (checkCaller(source, method) == CallerCheck.ALLOWED) read() else null
+
     @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
     override fun getQuality(device: BluetoothDevice, source: AttributionSource): AudioQuality? =
-        when (checkCaller(source, "getQuality")) {
-            CallerCheck.ALLOWED -> service?.getQuality(device)
-            CallerCheck.NOT_ALLOWED_FOR_USER,
-            CallerCheck.MISSING_CONNECT_PERMISSION -> null
-        }
+        readIfAllowed(source, "getQuality") { service?.getQuality(device) }
 
     @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
     override fun setLevel(
         device: BluetoothDevice,
         level: AudioQualityLevel,
         source: AttributionSource,
-    ): Int =
-        when (checkCaller(source, "setLevel")) {
-            CallerCheck.ALLOWED ->
-                service?.setLevel(device, level)?.toStatusCode()
-                    ?: BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED
-            CallerCheck.NOT_ALLOWED_FOR_USER -> BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED
-            CallerCheck.MISSING_CONNECT_PERMISSION ->
-                BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION
-        }
+    ): Int = callIfAllowed(source, "setLevel") { setLevel(device, level).toStatusCode() }
 
     @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
     override fun setCodecOffloaded(
@@ -85,31 +126,18 @@ internal class AudioQualityBinder(private val context: Context, service: AudioQu
         offloaded: Boolean,
         source: AttributionSource,
     ): Int =
-        when (checkCaller(source, "setCodecOffloaded")) {
-            CallerCheck.ALLOWED ->
-                service?.setCodecOffloaded(codecType, offloaded)?.toStatusCode()
-                    ?: BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED
-            CallerCheck.NOT_ALLOWED_FOR_USER -> BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED
-            CallerCheck.MISSING_CONNECT_PERMISSION ->
-                BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION
+        callIfAllowed(source, "setCodecOffloaded") {
+            setCodecOffloaded(codecType, offloaded).toStatusCode()
         }
 
     @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
     override fun requestPcmFormat(
         device: BluetoothDevice,
-        sampleRateHz: Int,
-        encoding: Int,
+        format: AudioFormat,
         source: AttributionSource,
     ): Int =
-        when (checkCaller(source, "requestPcmFormat")) {
-            CallerCheck.ALLOWED ->
-                buildAudioFormat(sampleRateHz, encoding)?.let { format ->
-                    service?.requestPcmFormat(device, format)?.toStatusCode()
-                        ?: BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED
-                } ?: BluetoothStatusCodes.ERROR_BAD_PARAMETERS
-            CallerCheck.NOT_ALLOWED_FOR_USER -> BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED
-            CallerCheck.MISSING_CONNECT_PERMISSION ->
-                BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION
+        callIfAllowed(source, "requestPcmFormat") {
+            requestPcmFormat(device, format).toStatusCode()
         }
 
     @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
@@ -117,20 +145,10 @@ internal class AudioQualityBinder(private val context: Context, service: AudioQu
         device: BluetoothDevice,
         source: AttributionSource,
     ): IAudioQualityFlow? =
-        when (checkCaller(source, "getQualityFlow")) {
-            CallerCheck.ALLOWED -> service?.getQualityFlow(device)
-            CallerCheck.NOT_ALLOWED_FOR_USER,
-            CallerCheck.MISSING_CONNECT_PERMISSION -> null
+        readIfAllowed(source, "getQualityFlow") {
+            flows.computeIfAbsent(device) { AudioQualityFlow(service?.getQuality(it)) }
         }
 }
-
-/** Returns the format with [sampleRateHz] and [encoding], or null when the builder throws. */
-private fun buildAudioFormat(sampleRateHz: Int, encoding: Int): AudioFormat? =
-    try {
-        AudioFormat.Builder().setSampleRate(sampleRateHz).setEncoding(encoding).build()
-    } catch (e: IllegalArgumentException) {
-        null
-    }
 
 private fun SetLevelResult.toStatusCode(): Int =
     when (this) {

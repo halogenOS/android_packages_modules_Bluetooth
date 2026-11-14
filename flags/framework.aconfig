@@ -44,11 +44,3 @@ flag {
     is_exported: true
     bug: "470011145"
 }
-
-flag {
-    name: "audio_quality_api"
-    namespace: "bluetooth"
-    description: "System API that lists the audio quality levels of each codec of a device and sets the level"
-    is_exported: true
-    bug: "0"
-}

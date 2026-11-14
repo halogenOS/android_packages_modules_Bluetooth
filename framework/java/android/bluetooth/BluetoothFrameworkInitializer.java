@@ -20,7 +20,6 @@ import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.SystemApi;
 import android.app.SystemServiceRegistry;
-import android.bluetooth.audioquality.AudioQualityManager;
 import android.content.Context;
 import android.os.BluetoothServiceManager;
 
@@ -101,13 +100,5 @@ public class BluetoothFrameworkInitializer {
                 Context.BLUETOOTH_SERVICE,
                 BluetoothManager.class,
                 context -> new BluetoothManager(context));
-        SystemServiceRegistry.registerContextAwareService(
-                AudioQualityManager.SERVICE_NAME,
-                AudioQualityManager.class,
-                context -> {
-                    BluetoothAdapter adapter =
-                            context.getSystemService(BluetoothManager.class).getAdapter();
-                    return adapter == null ? null : new AudioQualityManager(adapter);
-                });
     }
 }

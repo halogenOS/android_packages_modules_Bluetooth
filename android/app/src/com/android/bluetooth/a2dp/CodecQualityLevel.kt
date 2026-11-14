@@ -5,7 +5,7 @@
 
 package com.android.bluetooth.a2dp
 
-import android.bluetooth.audioquality.AudioQualityLevel
+import com.android.bluetooth.audioquality.aidl.AudioQualityLevel
 
 /**
  * A quality level the user can choose for an A2DP source codec: one of the modes run by the encoder

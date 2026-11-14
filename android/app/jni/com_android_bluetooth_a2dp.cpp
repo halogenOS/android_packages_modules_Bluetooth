@@ -27,6 +27,7 @@
 #include <cstring>
 #include <mutex>
 #include <shared_mutex>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -88,8 +89,7 @@ static struct {
 } android_bluetooth_AudioQualityLevelBitrateFixed;
 
 static struct {
-  jclass clazz;
-  jmethodID constructor;
+  jobject instance;
 } android_bluetooth_AudioQualityLevelBitrateVariable;
 
 static struct {
@@ -98,8 +98,7 @@ static struct {
 } java_lang_Long;
 
 static struct {
-  jclass clazz;
-  jmethodID constructor;
+  jobject instance;
 } android_bluetooth_AudioQualityLevelBitrateAdaptive;
 
 static std::vector<btav_a2dp_codec_info_t> supported_codecs;
@@ -131,15 +130,29 @@ struct AudioQualityLevelBitrateFactory {
   }
 
   jobject operator()(const btav_a2dp_variable_bitrate_t& /* bitrate */) const {
-    return env->NewObject(android_bluetooth_AudioQualityLevelBitrateVariable.clazz,
-                          android_bluetooth_AudioQualityLevelBitrateVariable.constructor);
+    return env->NewLocalRef(android_bluetooth_AudioQualityLevelBitrateVariable.instance);
   }
 
   jobject operator()(const btav_a2dp_adaptive_bitrate_t& /* bitrate */) const {
-    return env->NewObject(android_bluetooth_AudioQualityLevelBitrateAdaptive.clazz,
-                          android_bluetooth_AudioQualityLevelBitrateAdaptive.constructor);
+    return env->NewLocalRef(android_bluetooth_AudioQualityLevelBitrateAdaptive.instance);
   }
 };
+
+// Returns a global reference to the instance of the Kotlin object named className, or nullptr when
+// the class or its INSTANCE field is missing.
+static jobject newGlobalKotlinObjectRef(JNIEnv* env, const std::string& className) {
+  ScopedLocalRef<jclass> clazz(env, env->FindClass(className.c_str()));
+  if (clazz.get() == nullptr) {
+    return nullptr;
+  }
+  jfieldID instanceField =
+          env->GetStaticFieldID(clazz.get(), "INSTANCE", ("L" + className + ";").c_str());
+  if (instanceField == nullptr) {
+    return nullptr;
+  }
+  ScopedLocalRef<jobject> instance(env, env->GetStaticObjectField(clazz.get(), instanceField));
+  return env->NewGlobalRef(instance.get());
+}
 
 static jobject newCodecQualityLevel(CallbackEnv& env,
                                     const btav_a2dp_codec_quality_level_t& level) {
@@ -394,19 +407,19 @@ static void initNative(JNIEnv* env, jobject object, jint maxConnectedAudioDevice
   android_bluetooth_CodecQualityLevel.clazz =
           (jclass)env->NewGlobalRef(env->FindClass("com/android/bluetooth/a2dp/CodecQualityLevel"));
   android_bluetooth_AudioQualityLevel.clazz = (jclass)env->NewGlobalRef(
-          env->FindClass("android/bluetooth/audioquality/AudioQualityLevel"));
-  android_bluetooth_AudioQualityLevelBitrateFixed.clazz = (jclass)env->NewGlobalRef(
-          env->FindClass("android/bluetooth/audioquality/AudioQualityLevel$Bitrate$Fixed"));
-  android_bluetooth_AudioQualityLevelBitrateVariable.clazz = (jclass)env->NewGlobalRef(
-          env->FindClass("android/bluetooth/audioquality/AudioQualityLevel$Bitrate$Variable"));
-  android_bluetooth_AudioQualityLevelBitrateAdaptive.clazz = (jclass)env->NewGlobalRef(
-          env->FindClass("android/bluetooth/audioquality/AudioQualityLevel$Bitrate$Adaptive"));
+          env->FindClass("com/android/bluetooth/audioquality/aidl/AudioQualityLevel"));
+  android_bluetooth_AudioQualityLevelBitrateFixed.clazz = (jclass)env->NewGlobalRef(env->FindClass(
+          "com/android/bluetooth/audioquality/aidl/AudioQualityLevel$Bitrate$Fixed"));
+  android_bluetooth_AudioQualityLevelBitrateVariable.instance = newGlobalKotlinObjectRef(
+          env, "com/android/bluetooth/audioquality/aidl/AudioQualityLevel$Bitrate$Variable");
+  android_bluetooth_AudioQualityLevelBitrateAdaptive.instance = newGlobalKotlinObjectRef(
+          env, "com/android/bluetooth/audioquality/aidl/AudioQualityLevel$Bitrate$Adaptive");
   java_lang_Long.clazz = (jclass)env->NewGlobalRef(env->FindClass("java/lang/Long"));
   if (android_bluetooth_CodecQualityLevel.clazz == nullptr ||
       android_bluetooth_AudioQualityLevel.clazz == nullptr ||
       android_bluetooth_AudioQualityLevelBitrateFixed.clazz == nullptr ||
-      android_bluetooth_AudioQualityLevelBitrateVariable.clazz == nullptr ||
-      android_bluetooth_AudioQualityLevelBitrateAdaptive.clazz == nullptr ||
+      android_bluetooth_AudioQualityLevelBitrateVariable.instance == nullptr ||
+      android_bluetooth_AudioQualityLevelBitrateAdaptive.instance == nullptr ||
       java_lang_Long.clazz == nullptr) {
     log::error("Failed to allocate Global Ref for the codec quality level classes");
     return;
@@ -447,10 +460,10 @@ static void cleanupNative(JNIEnv* env, jobject /* object */) {
   android_bluetooth_AudioQualityLevel.clazz = nullptr;
   env->DeleteGlobalRef(android_bluetooth_AudioQualityLevelBitrateFixed.clazz);
   android_bluetooth_AudioQualityLevelBitrateFixed.clazz = nullptr;
-  env->DeleteGlobalRef(android_bluetooth_AudioQualityLevelBitrateVariable.clazz);
-  android_bluetooth_AudioQualityLevelBitrateVariable.clazz = nullptr;
-  env->DeleteGlobalRef(android_bluetooth_AudioQualityLevelBitrateAdaptive.clazz);
-  android_bluetooth_AudioQualityLevelBitrateAdaptive.clazz = nullptr;
+  env->DeleteGlobalRef(android_bluetooth_AudioQualityLevelBitrateVariable.instance);
+  android_bluetooth_AudioQualityLevelBitrateVariable.instance = nullptr;
+  env->DeleteGlobalRef(android_bluetooth_AudioQualityLevelBitrateAdaptive.instance);
+  android_bluetooth_AudioQualityLevelBitrateAdaptive.instance = nullptr;
   env->DeleteGlobalRef(java_lang_Long.clazz);
   java_lang_Long.clazz = nullptr;
 
@@ -635,35 +648,23 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
   GET_JAVA_METHODS(env, "android/bluetooth/BluetoothCodecType", bluetoothCodecTypeMethods);
 
   const JNIJavaMethod codecQualityLevelMethods[] = {
-          {"<init>", "(Landroid/bluetooth/audioquality/AudioQualityLevel;J)V",
+          {"<init>", "(Lcom/android/bluetooth/audioquality/aidl/AudioQualityLevel;J)V",
            &android_bluetooth_CodecQualityLevel.constructor},
   };
   GET_JAVA_METHODS(env, "com/android/bluetooth/a2dp/CodecQualityLevel", codecQualityLevelMethods);
 
   const JNIJavaMethod audioQualityLevelMethods[] = {
-          {"<init>", "(JLandroid/bluetooth/audioquality/AudioQualityLevel$Bitrate;)V",
+          {"<init>", "(JLcom/android/bluetooth/audioquality/aidl/AudioQualityLevel$Bitrate;)V",
            &android_bluetooth_AudioQualityLevel.constructor},
   };
-  GET_JAVA_METHODS(env, "android/bluetooth/audioquality/AudioQualityLevel",
+  GET_JAVA_METHODS(env, "com/android/bluetooth/audioquality/aidl/AudioQualityLevel",
                    audioQualityLevelMethods);
 
   const JNIJavaMethod fixedBitrateMethods[] = {
           {"<init>", "(I)V", &android_bluetooth_AudioQualityLevelBitrateFixed.constructor},
   };
-  GET_JAVA_METHODS(env, "android/bluetooth/audioquality/AudioQualityLevel$Bitrate$Fixed",
+  GET_JAVA_METHODS(env, "com/android/bluetooth/audioquality/aidl/AudioQualityLevel$Bitrate$Fixed",
                    fixedBitrateMethods);
-
-  const JNIJavaMethod variableBitrateMethods[] = {
-          {"<init>", "()V", &android_bluetooth_AudioQualityLevelBitrateVariable.constructor},
-  };
-  GET_JAVA_METHODS(env, "android/bluetooth/audioquality/AudioQualityLevel$Bitrate$Variable",
-                   variableBitrateMethods);
-
-  const JNIJavaMethod adaptiveBitrateMethods[] = {
-          {"<init>", "()V", &android_bluetooth_AudioQualityLevelBitrateAdaptive.constructor},
-  };
-  GET_JAVA_METHODS(env, "android/bluetooth/audioquality/AudioQualityLevel$Bitrate$Adaptive",
-                   adaptiveBitrateMethods);
 
   const JNIJavaMethod longMethods[] = {
           {"valueOf", "(J)Ljava/lang/Long;", &java_lang_Long.valueOf, true},

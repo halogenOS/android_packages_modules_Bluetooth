@@ -1,0 +1,38 @@
+// SPDX-FileCopyrightText: The halogenOS Project
+// SPDX-License-Identifier: Apache-2.0
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// Binder interface of the audio quality service of the Bluetooth app, with the types it passes,
+// for the app and for the callers that bind the service
+java_library {
+    name: "bluetooth-audio-quality-aidl",
+    srcs: [
+        "src/**/*.aidl",
+        "src/**/*.kt",
+    ],
+    aidl: {
+        // Declarations of BluetoothCodecType and BluetoothDevice
+        include_dirs: [
+            "packages/modules/Bluetooth/android/app/aidl",
+            "packages/modules/Bluetooth/framework/aidl-export",
+        ],
+    },
+    libs: [
+        "framework-annotations-lib",
+        "framework-bluetooth.stubs.module_lib",
+    ],
+    sdk_version: "module_current",
+    min_sdk_version: "36",
+    apex_available: [
+        "//apex_available:platform",
+        "com.android.bt",
+    ],
+    visibility: [
+        "//frameworks/base/packages/SettingsLib",
+        "//frameworks/base/services/bluetoothaudioquality",
+        "//packages/modules/Bluetooth/android/app",
+    ],
+}

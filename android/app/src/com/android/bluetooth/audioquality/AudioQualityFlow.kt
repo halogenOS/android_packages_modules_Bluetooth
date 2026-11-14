@@ -5,18 +5,18 @@
 
 package com.android.bluetooth.audioquality
 
-import android.bluetooth.audioquality.AudioQuality
-import android.bluetooth.audioquality.IAudioQualityCollector
-import android.bluetooth.audioquality.IAudioQualityFlow
 import android.os.IInterface
 import android.os.RemoteCallbackList
 import android.os.RemoteException
 import android.util.Log
+import com.android.bluetooth.audioquality.aidl.AudioQuality
+import com.android.bluetooth.audioquality.aidl.IAudioQualityCollector
+import com.android.bluetooth.audioquality.aidl.IAudioQualityFlow
 
 private const val TAG = "AudioQualityFlow"
 
 /**
- * The audio quality of one headset, emitted to binder collectors. Each collector receives the
+ * The audio quality for one headset, emitted to binder collectors. Each collector receives the
  * current quality first, then every change.
  *
  * [collect], [cancel] and [publish] lock the collector list. So a collector never receives a
@@ -54,8 +54,6 @@ internal class AudioQualityFlow(initialQuality: AudioQuality?) : IAudioQualityFl
             collectors.forEachRegistered { it.send(newQuality) }
         }
     }
-
-    fun kill() = collectors.kill()
 }
 
 private inline fun <E : IInterface> RemoteCallbackList<E>.forEachRegistered(action: (E) -> Unit) {

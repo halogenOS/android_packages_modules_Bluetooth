@@ -3,12 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package android.bluetooth.audioquality;
+package com.android.bluetooth.audioquality.aidl;
 
-import android.bluetooth.audioquality.IAudioQualityCollector;
+import com.android.bluetooth.audioquality.aidl.IAudioQualityCollector;
 
-/** The audio quality of one headset, see AudioQualityManager.collect */
-@JavaPassthrough(annotation="@android.annotation.Hide")
+/** The audio quality for one headset, see IAudioQuality.getQualityFlow */
 interface IAudioQualityFlow {
     /**
      * Emits the audio quality to collector: the current quality first, then every change, until

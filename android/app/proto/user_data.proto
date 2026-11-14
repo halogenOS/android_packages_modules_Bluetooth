@@ -132,7 +132,7 @@ message A2dpSettings {
   optional bool optional_codecs_enabled = 2;
 
   // Encoder mode of the quality level last set through
-  // AudioQualityManager#setLevel for each codec, keyed by
+  // IAudioQuality#setLevel for each codec, keyed by
   // BluetoothCodecType#getCodecId. Each codec of the native stack lists the
   // modes run by its encoder. The mode stored for the negotiated codec is
   // requested again after every codec negotiation of a connection.

@@ -23,7 +23,6 @@ import android.bluetooth.BluetoothCodecConfig.CodecPriority;
 import android.bluetooth.BluetoothCodecStatus;
 import android.bluetooth.BluetoothCodecType;
 import android.bluetooth.BluetoothDevice;
-import android.bluetooth.audioquality.A2dpPcmFormats;
 import android.content.Context;
 import android.content.res.Resources;
 import android.content.res.Resources.NotFoundException;
@@ -33,6 +32,7 @@ import android.os.SystemProperties;
 import android.util.Log;
 
 import com.android.bluetooth.R;
+import com.android.bluetooth.audioquality.aidl.A2dpPcmFormats;
 import com.android.bluetooth.flags.Flags;
 import com.android.modules.utils.build.SdkLevel;
 

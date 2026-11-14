@@ -1,0 +1,96 @@
+/*
+ * SPDX-FileCopyrightText: The halogenOS Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package com.android.bluetooth.audioquality.aidl;
+
+import android.bluetooth.BluetoothCodecType;
+import android.bluetooth.BluetoothDevice;
+import android.content.AttributionSource;
+import android.media.AudioFormat;
+import com.android.bluetooth.audioquality.aidl.AudioQuality;
+import com.android.bluetooth.audioquality.aidl.AudioQualityLevel;
+import com.android.bluetooth.audioquality.aidl.IAudioQualityFlow;
+
+/**
+ * Lists and sets the audio quality levels of the A2DP codec a headset uses. The Bluetooth stack
+ * stores the level set for each headset and codec, and sets it again on every connection. It also
+ * sets which codecs the phone encodes in hardware offload, for every headset.
+ *
+ * Callers granted BLUETOOTH_PRIVILEGED get it through AudioQualityServiceBinding, which binds the
+ * service of the Bluetooth app with the name of this interface as action. Each method has a
+ * parameter for the attribution source of the caller. The status codes returned are those of
+ * BluetoothStatusCodes, and every method returns ERROR_BLUETOOTH_NOT_ALLOWED or
+ * ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION when the Bluetooth stack does not allow the caller.
+ */
+interface IAudioQuality {
+    /**
+     * Gets the audio quality of the A2DP codec device uses, or null when device does not have an
+     * A2DP codec status, when Bluetooth is off, or when the Bluetooth stack does not allow the
+     * caller.
+     */
+    @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
+    @nullable AudioQuality getQuality(in BluetoothDevice device, in AttributionSource attributionSource);
+
+    /**
+     * Sets device to level, one of the levels getQuality returns for device, on the codec in use
+     * by device. The Bluetooth stack stores the level for the headset and the codec, and sets it
+     * again each time the headset connects with that codec. Flows emit the quality once the codec
+     * runs at the level.
+     *
+     * Returns SUCCESS once the level is stored and requested. While the codec negotiation of a new
+     * connection is still going on, the level is stored and requested when the negotiation ends.
+     * Returns ERROR_BAD_PARAMETERS when the codec now in use by device does not have the level,
+     * ERROR_PROFILE_NOT_CONNECTED when device does not have an A2DP connection,
+     * ERROR_REMOTE_OPERATION_NOT_SUPPORTED when device cannot use the level, ERROR_UNKNOWN when
+     * the Bluetooth stack does not accept the request, and ERROR_BLUETOOTH_NOT_ENABLED while
+     * Bluetooth is off. The level is stored only with SUCCESS.
+     */
+    @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
+    int setLevel(in BluetoothDevice device, in AudioQualityLevel level, in AttributionSource attributionSource);
+
+    /**
+     * Sets for every headset whether the phone encodes codecType, one of the codecs listed by
+     * A2dpHardwareOffload.codecs, in hardware offload or in software. The Bluetooth stack stores
+     * the choice, and a stream that plays with codecType restarts with the chosen encoder. On a
+     * device whose audio HAL reports codecs through provider info, the choice applies after the
+     * next start of Bluetooth. The flow for every headset emits the quality with the new hardware
+     * offload.
+     *
+     * Returns SUCCESS once the choice is stored. It applies at once, except while the hardware
+     * offload is DisabledByDeveloperOption. Returns ERROR_BAD_PARAMETERS when the phone cannot
+     * encode codecType in hardware offload, ERROR_PROFILE_SERVICE_NOT_BOUND while the A2DP profile
+     * of the Bluetooth stack does not run, and ERROR_BLUETOOTH_NOT_ENABLED while Bluetooth is off.
+     */
+    @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
+    int setCodecOffloaded(in BluetoothCodecType codecType, boolean offloaded, in AttributionSource attributionSource);
+
+    /**
+     * Requests the sample rate and the PCM encoding of format on the A2DP codec used by device,
+     * each where A2dpPcmFormats.offeredByRunningCodec offers it, with every other parameter of the
+     * running codec config. The running value applies for a
+     * value not offered by the codec. A codec config set through
+     * BluetoothA2dp.setCodecConfigPreference during the connection comes first, so the request
+     * does not change it.
+     *
+     * Returns SUCCESS once the native stack accepts the request, and when the codec runs at the
+     * format already. Returns ERROR_ANOTHER_ACTIVE_REQUEST when an app or the developer options
+     * set a codec config for the connection, ERROR_PROFILE_NOT_CONNECTED when device does not have
+     * an A2DP connection with a finished codec negotiation, ERROR_PROFILE_SERVICE_NOT_BOUND while
+     * the A2DP profile of the Bluetooth stack does not run, ERROR_REMOTE_OPERATION_NOT_SUPPORTED
+     * when device cannot use the requested codec config, ERROR_UNKNOWN when the Bluetooth stack
+     * does not accept the request, and ERROR_BLUETOOTH_NOT_ENABLED while Bluetooth is off.
+     */
+    @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
+    int requestPcmFormat(in BluetoothDevice device, in AudioFormat format, in AttributionSource attributionSource);
+
+    /**
+     * Gets the flow that emits the audio quality for device, or null when the Bluetooth stack does
+     * not allow the caller. The flow lasts while the caller is bound to the service, also while
+     * Bluetooth is off, and emits null while device does not have an A2DP codec status and while
+     * Bluetooth is off.
+     */
+    @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
+    @nullable IAudioQualityFlow getQualityFlow(in BluetoothDevice device, in AttributionSource attributionSource);
+}

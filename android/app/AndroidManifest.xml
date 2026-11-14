@@ -124,6 +124,16 @@
         </service>
 
         <service android:process="@string/process"
+             android:name="com.android.bluetooth.audioquality.AudioQualityBinderService"
+             android:exported="true"
+             android:permission="android.permission.BLUETOOTH_PRIVILEGED">
+            <intent-filter>
+                <!-- The name of IAudioQuality, the action bound by AudioQualityServiceBinding -->
+                <action android:name="com.android.bluetooth.audioquality.aidl.IAudioQuality"/>
+            </intent-filter>
+        </service>
+
+        <service android:process="@string/process"
              android:name="com.android.bluetooth.media_audio.sink.BluetoothMediaBrowserService"
              android:enabled="true"
              android:exported="true"

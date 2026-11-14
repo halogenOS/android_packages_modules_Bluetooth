@@ -7,10 +7,10 @@ package com.android.bluetooth.audioquality
 
 import android.bluetooth.BluetoothCodecType
 import android.bluetooth.BluetoothDevice
-import android.bluetooth.audioquality.A2dpHardwareOffload
-import android.bluetooth.audioquality.AudioQuality
-import android.bluetooth.audioquality.AudioQualityLevel
-import android.bluetooth.audioquality.AudioQualityLevel.Bitrate
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.media.AudioFormat
 import android.os.IBinder
 import android.util.Log
@@ -19,9 +19,13 @@ import com.android.bluetooth.a2dp.CodecConfigRequestResult
 import com.android.bluetooth.a2dp.CodecQualityLevel
 import com.android.bluetooth.a2dp.CodecStatusListener
 import com.android.bluetooth.a2dp.CodecStatusReport
+import com.android.bluetooth.audioquality.aidl.A2dpHardwareOffload
+import com.android.bluetooth.audioquality.aidl.AudioQuality
+import com.android.bluetooth.audioquality.aidl.AudioQualityLevel
+import com.android.bluetooth.audioquality.aidl.AudioQualityLevel.Bitrate
+import com.android.bluetooth.audioquality.aidl.OffloadableCodec
 import com.android.bluetooth.btservice.AdapterService
 import com.android.bluetooth.storage.BluetoothStorageManager
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.jvm.optionals.getOrNull
 
 private const val TAG = "AudioQualityService"
@@ -68,21 +72,42 @@ enum class SetCodecOffloadedResult {
 /**
  * Lists and sets the quality levels of the A2DP codec each headset uses. It stores the level set
  * for a headset by its encoder mode, per codec, requests it again after every connection and codec
- * change, and emits the quality of each headset on every change, through a flow created for that
- * headset. It also sets, for every headset, which codecs the phone encodes in hardware offload.
+ * change, and emits the quality for each headset on every change, through the flow for that headset
+ * in [AudioQualityBinder]. It also sets, for every headset, which codecs the phone encodes in
+ * hardware offload.
  */
 class AudioQualityService(
     private val adapterService: AdapterService,
     private val storage: BluetoothStorageManager,
 ) : CodecStatusListener {
-    private val flows = ConcurrentHashMap<BluetoothDevice, AudioQualityFlow>()
-    private val binder = AudioQualityBinder(adapterService, this)
+    /** The binder of [AudioQualityBinderService] while this service is bound to it. */
+    @Volatile private var binder: AudioQualityBinder? = null
 
-    fun getBinder(): IBinder = binder
+    private val binderConnection =
+        object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, service: IBinder) {
+                // The service runs in this process, so the binder is the object it returned.
+                binder =
+                    (service as AudioQualityBinder).also { it.attach(this@AudioQualityService) }
+            }
+
+            override fun onServiceDisconnected(name: ComponentName) {
+                binder = null
+            }
+        }
+
+    /** Binds [AudioQualityBinderService] in this process, so its binder calls this service. */
+    fun start() {
+        val intent = Intent(adapterService, AudioQualityBinderService::class.java)
+        if (!adapterService.bindService(intent, binderConnection, Context.BIND_AUTO_CREATE)) {
+            Log.e(TAG, "Binding $intent failed")
+        }
+    }
 
     fun cleanup() {
-        binder.cleanup()
-        flows.values.forEach(AudioQualityFlow::kill)
+        binder?.detach()
+        binder = null
+        adapterService.unbindService(binderConnection)
     }
 
     /** Gets the quality of the codec [device] uses, or null without an A2DP codec status. */
@@ -124,8 +149,8 @@ class AudioQualityService(
     }
 
     /**
-     * Chooses for every headset whether the phone encodes [codecType] in hardware offload, and
-     * emits the new quality for every headset.
+     * Sets for every headset whether the phone encodes [codecType] in hardware offload, and emits
+     * the new quality for every headset.
      */
     fun setCodecOffloaded(
         codecType: BluetoothCodecType,
@@ -137,7 +162,7 @@ class AudioQualityService(
         if (!a2dp.setCodecOffloaded(codecType, offloaded)) {
             return SetCodecOffloadedResult.NOT_OFFLOADABLE
         }
-        flows.forEach { (device, flow) -> flow.publish(getQuality(device)) }
+        binder?.publishEach(::getQuality)
         return SetCodecOffloadedResult.APPLIED
     }
 
@@ -153,18 +178,15 @@ class AudioQualityService(
         if (previous == null || current.isRenegotiatedSince(previous)) {
             requestChosenLevel(device, current)
         }
-        getQualityFlow(device)
-            .publish(adapterService.a2dpService.getOrNull()?.let { readAudioQuality(it, current) })
+        binder?.publish(
+            device,
+            adapterService.a2dpService.getOrNull()?.let { readAudioQuality(it, current) },
+        )
     }
 
-    override fun onDisconnected(device: BluetoothDevice) = getQualityFlow(device).publish(null)
-
-    /**
-     * Gets the flow that emits the quality of [device]. The first call creates it with the current
-     * quality, and every report of [device] waits for that, so the flow never misses a change.
-     */
-    internal fun getQualityFlow(device: BluetoothDevice): AudioQualityFlow =
-        flows.computeIfAbsent(device) { AudioQualityFlow(getQuality(it)) }
+    override fun onDisconnected(device: BluetoothDevice) {
+        binder?.publish(device, null)
+    }
 
     private fun requestChosenLevel(device: BluetoothDevice, report: CodecStatusReport) {
         val a2dp = adapterService.a2dpService.getOrNull() ?: return
@@ -181,20 +203,27 @@ class AudioQualityService(
     /** The audio quality shown by [report] from [a2dp], or null without a codec type. */
     private fun readAudioQuality(a2dp: A2dpService, report: CodecStatusReport): AudioQuality? {
         val codecType = report.codecType ?: return null
-        val hardwareOffload =
-            with(a2dp.codecOffloadChoice) {
-                A2dpHardwareOffload(
-                    offloadableCodecTypes,
-                    offloadedCodecTypes,
-                    adapterService.isA2dpOffloadSupported && !adapterService.isA2dpOffloadEnabled,
-                )
-            }
         return AudioQuality(
             codecType,
             report.qualityLevels.map { it.level }.sortedWith(levelOrder),
             report.currentQualityMode?.let(report::findLevel)?.level,
-            hardwareOffload,
+            readHardwareOffload(a2dp),
         )
+    }
+
+    private fun readHardwareOffload(a2dp: A2dpService): A2dpHardwareOffload {
+        val choice = a2dp.codecOffloadChoice
+        val offloaded = choice.offloadedCodecTypes
+        val codecs =
+            choice.offloadableCodecTypes.map {
+                OffloadableCodec(codecType = it, isOffloaded = it in offloaded)
+            }
+        return when {
+            codecs.isEmpty() -> A2dpHardwareOffload.Unsupported
+            adapterService.isA2dpOffloadSupported && !adapterService.isA2dpOffloadEnabled ->
+                A2dpHardwareOffload.DisabledByDeveloperOption(codecs)
+            else -> A2dpHardwareOffload.Enabled(codecs)
+        }
     }
 }
 

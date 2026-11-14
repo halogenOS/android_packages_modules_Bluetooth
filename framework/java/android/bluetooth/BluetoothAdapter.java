@@ -59,8 +59,6 @@ import android.bluetooth.annotations.RequiresBluetoothLocationPermission;
 import android.bluetooth.annotations.RequiresBluetoothScanPermission;
 import android.bluetooth.annotations.RequiresLegacyBluetoothAdminPermission;
 import android.bluetooth.annotations.RequiresLegacyBluetoothPermission;
-import android.bluetooth.audioquality.AudioQualityManager;
-import android.bluetooth.audioquality.IAudioQuality;
 import android.bluetooth.le.BluetoothLeAdvertiser;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.DistanceMeasurementManager;
@@ -1011,7 +1009,6 @@ public final class BluetoothAdapter {
         mManagerService = requireNonNull(managerService);
         mContext = Optional.ofNullable(context);
         mAttributionSource = requireNonNull(source);
-        mAudioQualityCollectors = new AudioQualityCollectors(mAttributionSource);
 
         mQualityCallbackWrapper =
                 new CallbackWrapper<>(
@@ -3289,7 +3286,6 @@ public final class BluetoothAdapter {
                         mAudioProfilesCallbackWrapper.registerToNewService(mService);
                         mQualityCallbackWrapper.registerToNewService(mService);
                         mBluetoothConnectionCallbackWrapper.registerToNewService(mService);
-                        mAudioQualityCollectors.collectFrom(getAudioQuality());
                         synchronized (mHciVendorSpecificCallbackRegistration) {
                             try {
                                 mHciVendorSpecificCallbackRegistration.registerToService(
@@ -3308,7 +3304,6 @@ public final class BluetoothAdapter {
                     mServiceLock.writeLock().lock();
                     try {
                         mService = null;
-                        mAudioQualityCollectors.collectFrom(null);
                         mLeScanClients.clear();
                         synchronized (mLock) {
                             if (mBluetoothLeAdvertiser != null) {
@@ -3636,52 +3631,6 @@ public final class BluetoothAdapter {
     public @Nullable IDistanceMeasurement getDistanceMeasurement() {
         return callServiceIfEnabled(
                 s -> IDistanceMeasurement.Stub.asInterface(s.getDistanceMeasurement()), null);
-    }
-
-    /** Return a binder to AudioQuality */
-    @Hide
-    @RequiresNoPermission
-    public @Nullable IAudioQuality getAudioQuality() {
-        return callServiceIfEnabled(s -> IAudioQuality.Stub.asInterface(s.getAudioQuality()), null);
-    }
-
-    private final AudioQualityCollectors mAudioQualityCollectors;
-
-    /**
-     * Emits the audio quality of {@code device} to {@code collector} for {@link
-     * AudioQualityManager}, from every Bluetooth service that comes up until {@link
-     * #cancelAudioQualityCollection}.
-     *
-     * @throws IllegalArgumentException if {@code collector} already collects
-     */
-    @Hide
-    @RequiresBluetoothConnectPermission
-    @RequiresPermission(allOf = {BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED})
-    public void collectAudioQuality(
-            @NonNull BluetoothDevice device,
-            @NonNull @CallbackExecutor Executor executor,
-            @NonNull AudioQualityManager.Collector collector) {
-        enforcePermissionInFramework(BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED);
-        // The read lock stops a Bluetooth service from coming up between looking up the service
-        // and adding the collector.
-        mServiceLock.readLock().lock();
-        try {
-            mAudioQualityCollectors.add(getAudioQuality(), device, executor, collector);
-        } finally {
-            mServiceLock.readLock().unlock();
-        }
-    }
-
-    /**
-     * Cancels a collection started with {@link #collectAudioQuality}.
-     *
-     * @throws IllegalArgumentException if {@code collector} does not collect
-     */
-    @Hide
-    @RequiresBluetoothConnectPermission
-    @RequiresPermission(allOf = {BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED})
-    public void cancelAudioQualityCollection(@NonNull AudioQualityManager.Collector collector) {
-        mAudioQualityCollectors.remove(collector);
     }
 
     private void getProfile(int profile, IBluetoothProfileCallback callback) {
