@@ -689,9 +689,6 @@ final class A2dpStateMachine extends StateMachine {
             // for this codec change event.
             mA2dpService.updateOptionalCodecsSupport(mDevice);
         }
-        if (isConnected()) {
-            mA2dpService.codecStatusReported(mDevice, prevReport, report);
-        }
         mA2dpService.updateLowLatencyAudioSupport(mDevice);
         if (mA2dpOffloadEnabled) {
             BluetoothCodecConfig newCodecConfig = newCodecStatus.getCodecConfig();
@@ -703,6 +700,11 @@ final class A2dpStateMachine extends StateMachine {
             boolean sameAudioFeedingParameters =
                     newCodecStatus.getCodecConfig().sameAudioFeedingParameters(prevCodecConfig);
             mA2dpService.codecConfigUpdated(mDevice, newCodecStatus, sameAudioFeedingParameters);
+        }
+        // The listeners send codec config requests that waited for this report, so the audio
+        // framework gets this codec config before the native stack changes it again.
+        if (isConnected()) {
+            mA2dpService.codecStatusReported(mDevice, prevReport, report);
         }
     }
 

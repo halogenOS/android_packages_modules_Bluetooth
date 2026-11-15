@@ -14,6 +14,12 @@ enum class CodecConfigRequestResult {
     UNCHANGED,
 
     /**
+     * The native stack has not reported back on an earlier request. This request is built from
+     * that report and sent then, unless a later request of its kind replaces it.
+     */
+    WAITING_FOR_REPORT,
+
+    /**
      * The selectable codecs do not include the mandatory codec yet, so the codec negotiation is
      * still going on.
      */

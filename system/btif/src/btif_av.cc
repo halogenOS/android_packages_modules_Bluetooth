@@ -815,6 +815,7 @@ static void btif_report_audio_delay(const RawAddress& peer_address, int delay);
 static void btif_av_report_sink_audio_config_state(const RawAddress& peer_address, int sample_rate,
                                                    int channel_count);
 static void btif_av_query_mandatory_codec_priority(const RawAddress& peer_address);
+static void btif_av_end_unapplied_reconfigure(BtifAvPeer& peer);
 static void btif_av_source_initiate_av_open_timer_timeout(void* data);
 static void btif_av_sink_initiate_av_open_timer_timeout(void* data);
 static void bta_av_sink_media_callback(const RawAddress& peer_address, tBTA_AV_EVT event,
@@ -2054,14 +2055,9 @@ bool BtifAvStateMachine::StateIdle::ProcessEvent(uint32_t event, void* p_data) {
       btif_a2dp_on_offload_started(peer_.PeerAddress(), BTA_AV_FAIL);
       break;
 
-    case BTIF_AV_RECONFIGURE_REQ_EVT: {
-      // Unlock JNI thread only
-      auto req_data = peer_.GetReconfigureStreamData();
-      if (req_data) {
-        req_data.value().reconf_ready_promise.set_value();
-      }
+    case BTIF_AV_RECONFIGURE_REQ_EVT:
+      btif_av_end_unapplied_reconfigure(peer_);
       break;
-    }
 
     default:
       log::warn("Peer {} : Unhandled event={}", peer_.PeerAddress(), BtifAvEvent::EventName(event));
@@ -2307,14 +2303,9 @@ bool BtifAvStateMachine::StateOpening::ProcessEvent(uint32_t event, void* p_data
       }
       break;
 
-    case BTIF_AV_RECONFIGURE_REQ_EVT: {
-      // Unlock JNI thread only
-      auto req_data = peer_.GetReconfigureStreamData();
-      if (req_data) {
-        req_data.value().reconf_ready_promise.set_value();
-      }
+    case BTIF_AV_RECONFIGURE_REQ_EVT:
+      btif_av_end_unapplied_reconfigure(peer_);
       break;
-    }
 
       CHECK_RC_EVENT(event, reinterpret_cast<tBTA_AV*>(p_data));
 
@@ -2950,14 +2941,9 @@ bool BtifAvStateMachine::StateClosing::ProcessEvent(uint32_t event, void* p_data
       peer_.StateMachine().TransitionTo(BtifAvStateMachine::kStateIdle);
       break;
 
-    case BTIF_AV_RECONFIGURE_REQ_EVT: {
-      // Unlock JNI thread only
-      auto req_data = peer_.GetReconfigureStreamData();
-      if (req_data) {
-        req_data.value().reconf_ready_promise.set_value();
-      }
+    case BTIF_AV_RECONFIGURE_REQ_EVT:
+      btif_av_end_unapplied_reconfigure(peer_);
       break;
-    }
 
     default:
       log::warn("Peer {} : Unhandled event={}", peer_.PeerAddress(), BtifAvEvent::EventName(event));
@@ -3186,6 +3172,21 @@ static void btif_av_query_mandatory_codec_priority(const RawAddress& peer_addres
   };
   if (btif_av_source.Enabled()) {
     do_in_jni_thread(base::BindOnce(query_priority, peer_address));
+  }
+}
+
+/**
+ * Ends a codec config request of the peer in a state that does not apply it. The report of the
+ * unchanged codec state ends the wait of the Java layer for the outcome of its request, and the
+ * fulfilled promise unblocks the JNI thread.
+ *
+ * @param peer the peer of the request
+ */
+static void btif_av_end_unapplied_reconfigure(BtifAvPeer& peer) {
+  auto req_data = peer.GetReconfigureStreamData();
+  if (req_data) {
+    bta_av_co_report_codec_config_changed(peer.PeerAddress());
+    req_data.value().reconf_ready_promise.set_value();
   }
 }
 

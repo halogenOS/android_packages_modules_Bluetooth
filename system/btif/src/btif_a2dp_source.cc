@@ -507,8 +507,8 @@ static bool get_rate_control_enabled(A2dpCodecConfig* a2dp_codec_config) {
           codec_config.codec_specific_1 % 10 == A2DP_LDAC_QUALITY_ABR);
 }
 
-static void btif_a2dp_source_start_session_delayed(const RawAddress& peer_address,
-                                                   std::promise<void> peer_ready_promise) {
+// Sets up the encoder and the audio HAL session for the peer.
+static void btif_a2dp_source_set_up_session(const RawAddress& peer_address) {
   log::info("peer_address={} state={}", peer_address, btif_a2dp_source_cb.StateStr());
 
   tA2DP_ENCODER_INIT_PEER_PARAMS peer_params;
@@ -559,7 +559,6 @@ static void btif_a2dp_source_start_session_delayed(const RawAddress& peer_addres
 
   if (btif_a2dp_source_cb.State() != BtifA2dpSource::kStateRunning) {
     log::error("A2DP Source media task is not running");
-    peer_ready_promise.set_value();
     return;
   }
 
@@ -567,7 +566,13 @@ static void btif_a2dp_source_start_session_delayed(const RawAddress& peer_addres
     bluetooth::audio::a2dp::start_session();
     bluetooth::audio::a2dp::set_remote_delay(btif_av_get_audio_delay(A2dpType::kSource));
   }
+}
 
+// Reports the codec state also when the session cannot start, so the caller waiting for the
+// outcome of a codec config request gets a report.
+static void btif_a2dp_source_start_session_delayed(const RawAddress& peer_address,
+                                                   std::promise<void> peer_ready_promise) {
+  btif_a2dp_source_set_up_session(peer_address);
   bta_av_co_report_codec_config_changed(peer_address);
   peer_ready_promise.set_value();
 }

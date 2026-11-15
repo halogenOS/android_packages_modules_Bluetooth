@@ -73,6 +73,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /** Provides Bluetooth A2DP profile, as a service in the Bluetooth application. */
 public class A2dpService extends ConnectableProfile {
@@ -151,6 +152,7 @@ public class A2dpService extends ConnectableProfile {
         Log.i(TAG, "Max connected audio devices set to " + mMaxConnectedAudioDevices);
 
         mA2dpCodecConfig = new A2dpCodecConfig(this, mNativeInterface, mAudioManager);
+        registerCodecStatusListener(mA2dpCodecConfig);
         mCodecOffloadChoice =
                 new CodecOffloadChoice(
                         storage,
@@ -720,14 +722,18 @@ public class A2dpService extends ConnectableProfile {
      *
      * @param device the remote Bluetooth device
      * @param level one of the quality levels of the running codec
+     * @param onDeferredOutcome gets the outcome of a request that waits for a codec report
      */
     public CodecConfigRequestResult requestQualityLevel(
-            BluetoothDevice device, CodecQualityLevel level) {
+            BluetoothDevice device,
+            CodecQualityLevel level,
+            Consumer<CodecConfigRequestResult> onDeferredOutcome) {
         BluetoothCodecStatus codecStatus = getCodecStatus(device);
         if (codecStatus == null) {
             return CodecConfigRequestResult.NOT_CONNECTED;
         }
-        return mA2dpCodecConfig.requestQualityLevel(device, codecStatus, level);
+        return mA2dpCodecConfig.requestQualityLevel(
+                device, codecStatus, level, onDeferredOutcome);
     }
 
     /**
@@ -855,7 +861,7 @@ public class A2dpService extends ConnectableProfile {
             return;
         }
         updateLowLatencyAudioSupport(device);
-        mA2dpCodecConfig.disableOptionalCodecs(device, codecStatus.getCodecConfig());
+        mA2dpCodecConfig.disableOptionalCodecs(device, codecStatus);
     }
 
     /**
@@ -1462,8 +1468,7 @@ public class A2dpService extends ConnectableProfile {
         if (getOptionalCodecsEnabled(device) != BluetoothA2dp.OPTIONAL_CODECS_PREF_ENABLED) {
             return;
         }
-        mA2dpCodecConfig.switchCodecByBufferSize(
-                device, isLowLatency, getCodecStatus(device).getCodecConfig().getCodecType());
+        mA2dpCodecConfig.switchCodecByBufferSize(device, isLowLatency, getCodecStatus(device));
     }
 
     /**

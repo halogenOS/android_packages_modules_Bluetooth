@@ -41,6 +41,8 @@ interface IAudioQuality {
      *
      * Returns SUCCESS once the level is stored and requested. While the codec negotiation of a new
      * connection is still going on, the level is stored and requested when the negotiation ends.
+     * While the codec applies an earlier request, SUCCESS means the level is requested with the
+     * next codec report, and it is stored when the native stack accepts that request.
      * Returns ERROR_BAD_PARAMETERS when the codec now in use by device does not have the level,
      * ERROR_PROFILE_NOT_CONNECTED when device does not have an A2DP connection,
      * ERROR_REMOTE_OPERATION_NOT_SUPPORTED when device cannot use the level, ERROR_UNKNOWN when
@@ -75,8 +77,10 @@ interface IAudioQuality {
      * BluetoothA2dp.setCodecConfigPreference during the connection comes first, so the request
      * does not change it.
      *
-     * Returns SUCCESS once the native stack accepts the request, and when the codec runs at the
-     * format already. Returns ERROR_ANOTHER_ACTIVE_REQUEST when an app or the developer options
+     * Returns SUCCESS once the native stack accepts the request, when the codec runs at the format
+     * already, and while the codec applies an earlier request. The request is then built from the
+     * next codec report, unless a later format request replaces it. Returns
+     * ERROR_ANOTHER_ACTIVE_REQUEST when an app or the developer options
      * set a codec config for the connection, ERROR_PROFILE_NOT_CONNECTED when device does not have
      * an A2DP connection with a finished codec negotiation, ERROR_PROFILE_SERVICE_NOT_BOUND while
      * the A2DP profile of the Bluetooth stack does not run, ERROR_REMOTE_OPERATION_NOT_SUPPORTED

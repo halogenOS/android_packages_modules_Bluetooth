@@ -38,15 +38,18 @@ import com.android.modules.utils.build.SdkLevel;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /*
  * A2DP Codec Configuration setup.
  */
-class A2dpCodecConfig {
+class A2dpCodecConfig implements CodecStatusListener {
     private static final String TAG = A2dpCodecConfig.class.getSimpleName();
 
     private final Context mContext;
     private final A2dpNativeInterface mA2dpNativeInterface;
+
+    private final CodecConfigRequestQueue mRequestQueue = new CodecConfigRequestQueue();
 
     private final BluetoothCodecConfig[] mCodecConfigPriorities;
     private @CodecPriority int mA2dpSourceCodecPrioritySbc =
@@ -87,6 +90,30 @@ class A2dpCodecConfig {
             BluetoothDevice device,
             BluetoothCodecStatus codecStatus,
             BluetoothCodecConfig newCodecConfig) {
+        return mRequestQueue.submit(
+                device,
+                codecStatus,
+                new CodecConfigRequest(
+                        CodecConfigRequestKind.APP_CODEC_CONFIG,
+                        status -> send(device, status, newCodecConfig),
+                        null));
+    }
+
+    @Override
+    public void onCodecStatusReported(
+            BluetoothDevice device, CodecStatusReport previous, CodecStatusReport current) {
+        mRequestQueue.onCodecStatusReported(device, current.getCodecStatus());
+    }
+
+    @Override
+    public void onDisconnected(BluetoothDevice device) {
+        mRequestQueue.onDisconnected(device);
+    }
+
+    private CodecConfigRequestResult send(
+            BluetoothDevice device,
+            BluetoothCodecStatus codecStatus,
+            BluetoothCodecConfig newCodecConfig) {
         requireNonNull(codecStatus);
 
         // Check whether the codecConfig is selectable for this Bluetooth device.
@@ -117,8 +144,11 @@ class A2dpCodecConfig {
             return CodecConfigRequestResult.UNCHANGED;
         }
 
-        BluetoothCodecConfig[] codecConfigArray = new BluetoothCodecConfig[1];
-        codecConfigArray[0] = newCodecConfig;
+        return sendToNative(device, new BluetoothCodecConfig[] {newCodecConfig});
+    }
+
+    private CodecConfigRequestResult sendToNative(
+            BluetoothDevice device, BluetoothCodecConfig[] codecConfigArray) {
         return mA2dpNativeInterface.setCodecConfigPreference(device, codecConfigArray)
                 ? CodecConfigRequestResult.SENT
                 : CodecConfigRequestResult.REJECTED_BY_STACK;
@@ -126,32 +156,53 @@ class A2dpCodecConfig {
 
     /**
      * Requests {@code level} of the running codec, with every other parameter of the running
-     * config.
+     * config. When the request waits for a codec report, {@code onDeferredOutcome} gets its
+     * outcome.
      */
     CodecConfigRequestResult requestQualityLevel(
-            BluetoothDevice device, BluetoothCodecStatus codecStatus, CodecQualityLevel level) {
-        BluetoothCodecConfig request =
-                buildFromRunningConfig(codecStatus)
-                        .setCodecSpecific1(level.getCodecSpecific1())
-                        .build();
-        return setCodecConfigPreference(device, codecStatus, request);
+            BluetoothDevice device,
+            BluetoothCodecStatus codecStatus,
+            CodecQualityLevel level,
+            Consumer<CodecConfigRequestResult> onDeferredOutcome) {
+        return mRequestQueue.submit(
+                device,
+                codecStatus,
+                new CodecConfigRequest(
+                        CodecConfigRequestKind.QUALITY_LEVEL,
+                        status ->
+                                send(
+                                        device,
+                                        status,
+                                        buildFromRunningConfig(status)
+                                                .setCodecSpecific1(level.getCodecSpecific1())
+                                                .build()),
+                        onDeferredOutcome));
     }
 
     /** Requests the PCM format that the running codec offers for {@code format}. */
     CodecConfigRequestResult requestPcmFormat(
             BluetoothDevice device, BluetoothCodecStatus codecStatus, AudioFormat format) {
+        return mRequestQueue.submit(
+                device,
+                codecStatus,
+                new CodecConfigRequest(
+                        CodecConfigRequestKind.PCM_FORMAT,
+                        status -> send(device, status, buildPcmFormatRequest(status, format)),
+                        null));
+    }
+
+    private static BluetoothCodecConfig buildPcmFormatRequest(
+            BluetoothCodecStatus codecStatus, AudioFormat format) {
         BluetoothCodecConfig running = codecStatus.getCodecConfig();
         A2dpPcmFormats offered = A2dpPcmFormats.offeredByRunningCodec(codecStatus);
-        BluetoothCodecConfig request =
-                buildFromRunningConfig(codecStatus)
-                        .setSampleRate(
-                                offered.findCodecSampleRateFor(format.getSampleRate())
-                                        .orElse(running.getSampleRate()))
-                        .setBitsPerSample(
-                                offered.findCodecBitsPerSampleFor(format.getEncoding())
-                                        .orElse(running.getBitsPerSample()))
-                        .build();
-        return setCodecConfigPreference(device, codecStatus, request);
+        return buildFromRunningConfig(codecStatus)
+                .setSampleRate(
+                        offered.findCodecSampleRateFor(format.getSampleRate())
+                                .orElse(running.getSampleRate()))
+                .setBitsPerSample(
+                        offered.findCodecBitsPerSampleFor(format.getEncoding())
+                                .orElse(running.getBitsPerSample()))
+                .build();
     }
 
     /**
@@ -216,10 +267,15 @@ class A2dpCodecConfig {
             }
         }
 
-        mA2dpNativeInterface.setCodecConfigPreference(device, codecConfigArray);
+        requestCodecPriorities(
+                device,
+                currentCodecStatus,
+                CodecConfigRequestKind.OPTIONAL_CODECS,
+                codecConfigArray);
     }
 
-    void disableOptionalCodecs(BluetoothDevice device, BluetoothCodecConfig currentCodecConfig) {
+    void disableOptionalCodecs(BluetoothDevice device, BluetoothCodecStatus currentCodecStatus) {
+        BluetoothCodecConfig currentCodecConfig = currentCodecStatus.getCodecConfig();
         if (currentCodecConfig != null && currentCodecConfig.isMandatoryCodec()) {
             Log.i(TAG, "disableOptionalCodecs: already using mandatory codec.");
             if (!Flags.synchronizeCodecPreferencesAndPriority()) {
@@ -254,7 +310,28 @@ class A2dpCodecConfig {
                 codecConfigArray[i] = null;
             }
         }
-        mA2dpNativeInterface.setCodecConfigPreference(device, codecConfigArray);
+        requestCodecPriorities(
+                device,
+                currentCodecStatus,
+                CodecConfigRequestKind.OPTIONAL_CODECS,
+                codecConfigArray);
+    }
+
+    /** Requests the codec priorities in {@code codecConfigArray}. */
+    private void requestCodecPriorities(
+            BluetoothDevice device,
+            BluetoothCodecStatus codecStatus,
+            CodecConfigRequestKind kind,
+            BluetoothCodecConfig[] codecConfigArray) {
+        CodecConfigRequestResult result =
+                mRequestQueue.submit(
+                        device,
+                        codecStatus,
+                        new CodecConfigRequest(
+                                kind,
+                                unusedStatus -> sendToNative(device, codecConfigArray),
+                                null));
+        Log.i(TAG, kind + " request for " + device + ": " + result);
     }
 
     // Get the codec type of the highest priority of selectableCodecs and codecConfig.
@@ -430,10 +507,11 @@ class A2dpCodecConfig {
     }
 
     public void switchCodecByBufferSize(
-            BluetoothDevice device, boolean isLowLatency, int currentCodecType) {
+            BluetoothDevice device, boolean isLowLatency, BluetoothCodecStatus currentCodecStatus) {
         if (Flags.a2dpHandleSaReconfigInNative()) {
             throw new IllegalStateException("Reconfig is in native");
         }
+        int currentCodecType = currentCodecStatus.getCodecConfig().getCodecType();
         if ((isLowLatency && currentCodecType == BluetoothCodecConfig.SOURCE_CODEC_TYPE_OPUS)
                 || (!isLowLatency
                         && currentCodecType != BluetoothCodecConfig.SOURCE_CODEC_TYPE_OPUS)) {
@@ -452,6 +530,10 @@ class A2dpCodecConfig {
                 codecConfigArray[i] = null;
             }
         }
-        mA2dpNativeInterface.setCodecConfigPreference(device, codecConfigArray);
+        requestCodecPriorities(
+                device,
+                currentCodecStatus,
+                CodecConfigRequestKind.LOW_LATENCY_CODEC,
+                codecConfigArray);
     }
 }

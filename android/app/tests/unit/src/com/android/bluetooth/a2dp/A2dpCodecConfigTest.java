@@ -46,6 +46,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 
 import java.util.Arrays;
+import java.util.List;
 
 /** Test cases for {@link A2dpCodecConfig}. */
 @MediumTest
@@ -720,18 +721,21 @@ public class A2dpCodecConfigTest {
         // shouldn't invoke to native when current codec is SBC and priorty is HIGHEST
         mA2dpCodecConfig.disableOptionalCodecs(
                 mDevice,
-                getDefaultCodecConfigByType(
-                        BluetoothCodecConfig.SOURCE_CODEC_TYPE_SBC,
-                        BluetoothCodecConfig.CODEC_PRIORITY_HIGHEST));
+                buildCodecStatus(
+                        getDefaultCodecConfigByType(
+                                BluetoothCodecConfig.SOURCE_CODEC_TYPE_SBC,
+                                BluetoothCodecConfig.CODEC_PRIORITY_HIGHEST)));
         verify(mA2dpNativeInterface, times(0)).setCodecConfigPreference(mDevice, codecConfigsArray);
 
         // should invoke to native when current codec is an optional codec
         int invokedCounter = 0;
         for (int codecType : sOptionalCodecTypes) {
-            mA2dpCodecConfig.disableOptionalCodecs(
-                    mDevice,
-                    getDefaultCodecConfigByType(
-                            codecType, BluetoothCodecConfig.CODEC_PRIORITY_DEFAULT));
+            BluetoothCodecStatus codecStatus =
+                    buildCodecStatus(
+                            getDefaultCodecConfigByType(
+                                    codecType, BluetoothCodecConfig.CODEC_PRIORITY_DEFAULT));
+            mA2dpCodecConfig.disableOptionalCodecs(mDevice, codecStatus);
+            reportCodecStatus(codecStatus);
             verify(mA2dpNativeInterface, times(++invokedCounter))
                     .setCodecConfigPreference(mDevice, codecConfigsArray);
         }
@@ -753,14 +757,13 @@ public class A2dpCodecConfigTest {
                         0); // Codec-specific fields
 
         // should invoke to native when current codec is SBC
-        mA2dpCodecConfig.enableOptionalCodecs(
-                mDevice,
-                new BluetoothCodecStatus(
+        BluetoothCodecStatus sbcCodecStatus =
+                buildCodecStatus(
                         getDefaultCodecConfigByType(
                                 BluetoothCodecConfig.SOURCE_CODEC_TYPE_SBC,
-                                BluetoothCodecConfig.CODEC_PRIORITY_DEFAULT),
-                        Arrays.asList(sCodecCapabilities),
-                        Arrays.asList(sCodecCapabilities)));
+                                BluetoothCodecConfig.CODEC_PRIORITY_DEFAULT));
+        mA2dpCodecConfig.enableOptionalCodecs(mDevice, sbcCodecStatus);
+        reportCodecStatus(sbcCodecStatus);
         verify(mA2dpNativeInterface).setCodecConfigPreference(mDevice, codecConfigsArray);
 
         // shouldn't invoke to native when current codec is already an optional
@@ -829,6 +832,26 @@ public class A2dpCodecConfigTest {
         return null;
     }
 
+    /**
+     * Requests {@code config} for mDevice, then reports {@code codecStatus} for mDevice, so that
+     * the next request goes to the native stack instead of waiting for that report.
+     */
+    private void requestAndReport(BluetoothCodecStatus codecStatus, BluetoothCodecConfig config) {
+        mA2dpCodecConfig.setCodecConfigPreference(mDevice, codecStatus, config);
+        reportCodecStatus(codecStatus);
+    }
+
+    /** Reports {@code codecStatus} for mDevice, which ends the wait of a request sent before. */
+    private void reportCodecStatus(BluetoothCodecStatus codecStatus) {
+        mA2dpCodecConfig.onCodecStatusReported(
+                mDevice, null, new CodecStatusReport(codecStatus, List.of(), null));
+    }
+
+    private static BluetoothCodecStatus buildCodecStatus(BluetoothCodecConfig codecConfig) {
+        return new BluetoothCodecStatus(
+                codecConfig, Arrays.asList(sCodecCapabilities), Arrays.asList(sCodecCapabilities));
+    }
+
     private void testCodecParametersChangeHelper(
             int newCodecType,
             int oldCodecType,
@@ -882,8 +905,7 @@ public class A2dpCodecConfigTest {
                             oldCodecConfig,
                             Arrays.asList(sCodecCapabilities),
                             Arrays.asList(optionalCodecsArray));
-            mA2dpCodecConfig.setCodecConfigPreference(
-                    mDevice, codecStatus, newCodecConfigsArray[0]);
+            requestAndReport(codecStatus, newCodecConfigsArray[0]);
             // no mandatory codec in selectable, and should not apply
             verify(mA2dpNativeInterface, times(0))
                     .setCodecConfigPreference(mDevice, newCodecConfigsArray);
@@ -909,7 +931,7 @@ public class A2dpCodecConfigTest {
                         oldCodecConfig,
                         Arrays.asList(sCodecCapabilities),
                         Arrays.asList(minimumCodecsArray));
-        mA2dpCodecConfig.setCodecConfigPreference(mDevice, codecStatus, newCodecConfigsArray[0]);
+        requestAndReport(codecStatus, newCodecConfigsArray[0]);
         verify(mA2dpNativeInterface, times(invokeNative ? 1 : 0))
                 .setCodecConfigPreference(mDevice, newCodecConfigsArray);
 
@@ -919,7 +941,7 @@ public class A2dpCodecConfigTest {
                         oldCodecConfig,
                         Arrays.asList(sCodecCapabilities),
                         Arrays.asList(sCodecCapabilities));
-        mA2dpCodecConfig.setCodecConfigPreference(mDevice, codecStatus, newCodecConfigsArray[0]);
+        requestAndReport(codecStatus, newCodecConfigsArray[0]);
         verify(mA2dpNativeInterface, times(invokeNative ? 2 : 0))
                 .setCodecConfigPreference(mDevice, newCodecConfigsArray);
     }
@@ -962,7 +984,7 @@ public class A2dpCodecConfigTest {
                         oldCodecConfig,
                         Arrays.asList(sCodecCapabilities),
                         Arrays.asList(sCodecCapabilities));
-        mA2dpCodecConfig.setCodecConfigPreference(mDevice, codecStatus, newCodecConfigsArray[0]);
+        requestAndReport(codecStatus, newCodecConfigsArray[0]);
         verify(mA2dpNativeInterface, times(invokeNative ? 1 : 0))
                 .setCodecConfigPreference(mDevice, newCodecConfigsArray);
     }
@@ -994,8 +1016,7 @@ public class A2dpCodecConfigTest {
                                 oldCodecConfig,
                                 Arrays.asList(sCodecCapabilities),
                                 Arrays.asList(poorCodecsArray));
-                mA2dpCodecConfig.setCodecConfigPreference(
-                        mDevice, codecStatus, newCodecConfigsArray[0]);
+                requestAndReport(codecStatus, newCodecConfigsArray[0]);
                 verify(mA2dpNativeInterface, times(0))
                         .setCodecConfigPreference(mDevice, newCodecConfigsArray);
 
@@ -1018,8 +1039,7 @@ public class A2dpCodecConfigTest {
                                 oldCodecConfig,
                                 Arrays.asList(sCodecCapabilities),
                                 Arrays.asList(poorCodecsArray));
-                mA2dpCodecConfig.setCodecConfigPreference(
-                        mDevice, codecStatus, newCodecConfigsArray[0]);
+                requestAndReport(codecStatus, newCodecConfigsArray[0]);
                 verify(mA2dpNativeInterface, times(0))
                         .setCodecConfigPreference(mDevice, newCodecConfigsArray);
 
@@ -1034,8 +1054,7 @@ public class A2dpCodecConfigTest {
                                 oldCodecConfig,
                                 Arrays.asList(sCodecCapabilities),
                                 Arrays.asList(poorCodecsArray));
-                mA2dpCodecConfig.setCodecConfigPreference(
-                        mDevice, codecStatus, newCodecConfigsArray[0]);
+                requestAndReport(codecStatus, newCodecConfigsArray[0]);
                 verify(mA2dpNativeInterface, times(0))
                         .setCodecConfigPreference(mDevice, newCodecConfigsArray);
 
@@ -1068,8 +1087,7 @@ public class A2dpCodecConfigTest {
                             oldCodecConfig,
                             Arrays.asList(sCodecCapabilities),
                             Arrays.asList(poorCodecsArray));
-            mA2dpCodecConfig.setCodecConfigPreference(
-                    mDevice, codecStatus, newCodecConfigsArray[0]);
+            requestAndReport(codecStatus, newCodecConfigsArray[0]);
             verify(mA2dpNativeInterface, times(0))
                     .setCodecConfigPreference(mDevice, newCodecConfigsArray);
 
@@ -1096,7 +1114,7 @@ public class A2dpCodecConfigTest {
                         oldCodecConfig,
                         Arrays.asList(sCodecCapabilities),
                         Arrays.asList(minimumCodecsArray));
-        mA2dpCodecConfig.setCodecConfigPreference(mDevice, codecStatus, newCodecConfigsArray[0]);
+        requestAndReport(codecStatus, newCodecConfigsArray[0]);
         verify(mA2dpNativeInterface, times(invokedCounter))
                 .setCodecConfigPreference(mDevice, newCodecConfigsArray);
 
@@ -1107,7 +1125,7 @@ public class A2dpCodecConfigTest {
                         oldCodecConfig,
                         Arrays.asList(sCodecCapabilities),
                         Arrays.asList(sCodecCapabilities));
-        mA2dpCodecConfig.setCodecConfigPreference(mDevice, codecStatus, newCodecConfigsArray[0]);
+        requestAndReport(codecStatus, newCodecConfigsArray[0]);
         verify(mA2dpNativeInterface, times(invokedCounter))
                 .setCodecConfigPreference(mDevice, newCodecConfigsArray);
     }

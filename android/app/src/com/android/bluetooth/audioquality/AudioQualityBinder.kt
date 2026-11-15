@@ -171,7 +171,8 @@ private fun PcmFormatRequestResult.toStatusCode(): Int =
 private fun CodecConfigRequestResult.toStatusCode(notReady: Int): Int =
     when (this) {
         CodecConfigRequestResult.SENT,
-        CodecConfigRequestResult.UNCHANGED -> BluetoothStatusCodes.SUCCESS
+        CodecConfigRequestResult.UNCHANGED,
+        CodecConfigRequestResult.WAITING_FOR_REPORT -> BluetoothStatusCodes.SUCCESS
         CodecConfigRequestResult.NOT_READY -> notReady
         CodecConfigRequestResult.NOT_CONNECTED -> BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED
         CodecConfigRequestResult.NOT_SELECTABLE ->

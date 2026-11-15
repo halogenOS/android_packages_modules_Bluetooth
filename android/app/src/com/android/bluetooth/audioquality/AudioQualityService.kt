@@ -119,6 +119,8 @@ class AudioQualityService(
     /**
      * Requests [level] on the codec used by [device]. The level is stored for [device] and the
      * codec unless the device cannot use it or the native stack returns an error for the request.
+     * A request that waits for the codec report of an earlier request stores the level once it is
+     * sent.
      */
     fun setLevel(device: BluetoothDevice, level: AudioQualityLevel): SetLevelResult {
         val a2dp = adapterService.a2dpService.getOrNull() ?: return SetLevelResult.NotConnected
@@ -127,10 +129,13 @@ class AudioQualityService(
         // A level read before a codec change can share its mode with a level of the new codec.
         val codecLevel =
             report.qualityLevels.find { it.level == level } ?: return SetLevelResult.UnknownLevel
-        val outcome = a2dp.requestQualityLevel(device, codecLevel)
-        if (outcome.keepsLevelApplicable) {
-            storage.setA2dpChosenQualityMode(device, codecType, level.qualityMode)
+        fun storeIfApplicable(outcome: CodecConfigRequestResult) {
+            if (outcome.keepsLevelApplicable) {
+                storage.setA2dpChosenQualityMode(device, codecType, level.qualityMode)
+            }
         }
+        val outcome = a2dp.requestQualityLevel(device, codecLevel, ::storeIfApplicable)
+        storeIfApplicable(outcome)
         return SetLevelResult.Requested(outcome)
     }
 
@@ -192,7 +197,8 @@ class AudioQualityService(
         val codecType = report.codecType ?: return
         val level =
             storage.getA2dpChosenQualityMode(device, codecType)?.let(report::findLevel) ?: return
-        val outcome = a2dp.requestQualityLevel(device, level)
+        // The level is stored already, so the outcome of a waiting request only goes to the log.
+        val outcome = a2dp.requestQualityLevel(device, level, null)
         Log.i(
             TAG,
             "requestChosenLevel: mode ${level.level.qualityMode} of ${codecType.codecName}: $outcome",
@@ -256,6 +262,8 @@ private val CodecConfigRequestResult.keepsLevelApplicable: Boolean
             CodecConfigRequestResult.SENT,
             CodecConfigRequestResult.UNCHANGED,
             CodecConfigRequestResult.NOT_READY -> true
+            // The level is stored once the waiting request is sent.
+            CodecConfigRequestResult.WAITING_FOR_REPORT,
             CodecConfigRequestResult.NOT_SELECTABLE,
             CodecConfigRequestResult.REJECTED_BY_STACK,
             CodecConfigRequestResult.NOT_CONNECTED -> false
