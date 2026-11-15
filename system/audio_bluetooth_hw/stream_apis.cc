@@ -780,7 +780,7 @@ int adev_open_output_stream(struct audio_hw_device* dev, audio_io_handle_t /*han
   out->channel_mask_ = AUDIO_CHANNEL_NONE;
   /** @} */
 
-  if (!out->bluetooth_output_->LoadAudioConfig(config)) {
+  if (!out->bluetooth_output_->LoadStreamAudioConfig(config)) {
     LOG(ERROR) << __func__ << ": state=" << out->bluetooth_output_->GetState()
                << " failed to get audio config";
   }

@@ -24,6 +24,7 @@
 
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 
 enum class BluetoothStreamState : uint8_t;
@@ -62,6 +63,18 @@ public:
    * Bluetooth stack
    ***/
   virtual bool LoadAudioConfig(audio_config_t*) const { return false; }
+
+  /***
+   * Loads the audio config like LoadAudioConfig(), for an output stream that
+   * opens at it. A session that starts again at that config leaves the stream
+   * usable.
+   ***/
+  bool LoadStreamAudioConfig(audio_config_t* audio_cfg) {
+    const bool loaded = LoadAudioConfig(audio_cfg);
+    std::lock_guard<std::mutex> lock(stream_audio_cfg_mutex_);
+    stream_audio_cfg_ = loaded ? std::make_optional(*audio_cfg) : std::nullopt;
+    return loaded;
+  }
 
   /***
    * WAR to support Mono mode / 16 bits per sample
@@ -122,6 +135,25 @@ public:
                                      void* /*cookie*/) {
     return -ENOSYS;
   }
+
+protected:
+  /***
+   * Whether the running session has the audio config at which the output
+   * stream opened, so that the stream can go on writing to the session.
+   ***/
+  bool IsSessionAtStreamAudioConfig() const {
+    std::lock_guard<std::mutex> lock(stream_audio_cfg_mutex_);
+    audio_config_t session_cfg = AUDIO_CONFIG_INITIALIZER;
+    return stream_audio_cfg_.has_value() && LoadAudioConfig(&session_cfg) &&
+           session_cfg.sample_rate == stream_audio_cfg_->sample_rate &&
+           session_cfg.channel_mask == stream_audio_cfg_->channel_mask &&
+           session_cfg.format == stream_audio_cfg_->format;
+  }
+
+private:
+  mutable std::mutex stream_audio_cfg_mutex_;
+  // The audio config at which the output stream opened, unless loading it failed
+  std::optional<audio_config_t> stream_audio_cfg_;
 };
 
 namespace aidl {

@@ -297,7 +297,10 @@ void BluetoothAudioPortHidl::SessionChangedHandler() {
   LOG(INFO) << "session_changed_cb: session_type=" << toString(session_type_hidl_)
             << ", cookie=" << StringPrintf("%#hx", cookie_)
             << ", previous_state=" << previous_state;
-  state_ = BluetoothStreamState::DISABLED;
+  // After a session that starts again at the audio config of the output stream, the next write
+  // starts streaming again. Any other session needs the stream opened again.
+  state_ = IsSessionAtStreamAudioConfig() ? BluetoothStreamState::STANDBY
+                                          : BluetoothStreamState::DISABLED;
   port_lock.unlock();
   internal_cv_.notify_all();
 }
