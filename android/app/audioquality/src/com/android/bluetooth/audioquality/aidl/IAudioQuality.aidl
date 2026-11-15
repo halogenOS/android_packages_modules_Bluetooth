@@ -67,10 +67,11 @@ interface IAudioQuality {
     int setCodecOffloaded(in BluetoothCodecType codecType, boolean offloaded, in AttributionSource attributionSource);
 
     /**
-     * Requests the sample rate and the PCM encoding of format on the A2DP codec used by device,
-     * each where A2dpPcmFormats.offeredByRunningCodec offers it, with every other parameter of the
-     * running codec config. The running value applies for a
-     * value not offered by the codec. A codec config set through
+     * Requests a PCM format for a track of format on the A2DP codec used by device, with every
+     * other parameter of the running codec config: the highest offered sample rate at or below
+     * the rate of format, and the offered bit depth of format, or the highest offered bit depth
+     * for a float format. The running value applies where the codec does not offer one. A codec
+     * config set through
      * BluetoothA2dp.setCodecConfigPreference during the connection comes first, so the request
      * does not change it.
      *

@@ -740,8 +740,8 @@ public class A2dpService extends ConnectableProfile {
     }
 
     /**
-     * Requests a PCM format of the running codec on the connection to the device: the sample rate
-     * and the PCM encoding of {@code format}, each where the codec offers it.
+     * Requests the PCM format that the running codec on the connection to the device offers for
+     * {@code format}.
      *
      * @param device the remote Bluetooth device
      */

@@ -135,9 +135,8 @@ class AudioQualityService(
     }
 
     /**
-     * Requests the sample rate and the PCM encoding of [format] on the codec used by [device], each
-     * where the codec offers it, unless an app or the developer options set a codec config for the
-     * connection.
+     * Requests the PCM format that the codec used by [device] offers for [format], unless an app
+     * or the developer options set a codec config for the connection.
      */
     fun requestPcmFormat(device: BluetoothDevice, format: AudioFormat): PcmFormatRequestResult {
         val a2dp =

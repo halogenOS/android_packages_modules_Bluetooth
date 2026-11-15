@@ -36,20 +36,27 @@ private constructor(private val codecSampleRates: Int, private val codecBitsPerS
                 .map { it.encoding }
                 .toIntArray()
 
-    /** Returns the `BluetoothCodecConfig.SAMPLE_RATE_` value of [hz] when the codec offers it. */
-    fun findCodecSampleRate(hz: Int): OptionalInt =
+    /**
+     * Returns the `BluetoothCodecConfig.SAMPLE_RATE_` value for a track at [hz]: the highest
+     * offered rate at or below [hz]. Empty when the codec does not offer such a rate.
+     */
+    fun findCodecSampleRateFor(hz: Int): OptionalInt =
         SampleRate.entries
-            .find { it.hz == hz && it.isOfferedIn(codecSampleRates) }
+            .filter { it.hz <= hz && it.isOfferedIn(codecSampleRates) }
+            .maxByOrNull { it.hz }
             ?.codecValue
             .toOptionalInt()
 
     /**
-     * Returns the `BluetoothCodecConfig.BITS_PER_SAMPLE_` value of [encoding] when the codec offers
-     * it.
+     * Returns the `BluetoothCodecConfig.BITS_PER_SAMPLE_` value for a track of [encoding]: the
+     * offered depth of [encoding], or the highest offered depth for a float track, which plays at
+     * any depth. Empty when the codec does not offer such a depth.
      */
-    fun findCodecBitsPerSample(encoding: Int): OptionalInt =
+    fun findCodecBitsPerSampleFor(encoding: Int): OptionalInt =
         BitsPerSample.entries
-            .find { it.encoding == encoding && it.isOfferedIn(codecBitsPerSample) }
+            .filter { it.isOfferedIn(codecBitsPerSample) }
+            .filter { encoding == AudioFormat.ENCODING_PCM_FLOAT || it.encoding == encoding }
+            .maxByOrNull { it.bits }
             ?.codecValue
             .toOptionalInt()
 
@@ -91,11 +98,11 @@ private enum class SampleRate(val hz: Int, val codecValue: Int) {
     fun isOfferedIn(codecSampleRates: Int) = (codecSampleRates and codecValue) != 0
 }
 
-/** A bit depth of an A2DP codec, as PCM encoding and as `BluetoothCodecConfig` value. */
-private enum class BitsPerSample(val encoding: Int, val codecValue: Int) {
-    BITS_16(AudioFormat.ENCODING_PCM_16BIT, BluetoothCodecConfig.BITS_PER_SAMPLE_16),
-    BITS_24(AudioFormat.ENCODING_PCM_24BIT_PACKED, BluetoothCodecConfig.BITS_PER_SAMPLE_24),
-    BITS_32(AudioFormat.ENCODING_PCM_32BIT, BluetoothCodecConfig.BITS_PER_SAMPLE_32);
+/** A bit depth of an A2DP codec, in bits, as PCM encoding and as `BluetoothCodecConfig` value. */
+private enum class BitsPerSample(val bits: Int, val encoding: Int, val codecValue: Int) {
+    BITS_16(16, AudioFormat.ENCODING_PCM_16BIT, BluetoothCodecConfig.BITS_PER_SAMPLE_16),
+    BITS_24(24, AudioFormat.ENCODING_PCM_24BIT_PACKED, BluetoothCodecConfig.BITS_PER_SAMPLE_24),
+    BITS_32(32, AudioFormat.ENCODING_PCM_32BIT, BluetoothCodecConfig.BITS_PER_SAMPLE_32);
 
     fun isOfferedIn(codecBitsPerSample: Int) = (codecBitsPerSample and codecValue) != 0
 }

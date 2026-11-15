@@ -137,11 +137,7 @@ class A2dpCodecConfig {
         return setCodecConfigPreference(device, codecStatus, request);
     }
 
-    /**
-     * Requests the sample rate and the PCM encoding of {@code format} on the running codec, each
-     * where {@link A2dpPcmFormats#offeredByRunningCodec} offers it, with every other parameter of
-     * the running config. The running value applies for a value not offered by the codec.
-     */
+    /** Requests the PCM format that the running codec offers for {@code format}. */
     CodecConfigRequestResult requestPcmFormat(
             BluetoothDevice device, BluetoothCodecStatus codecStatus, AudioFormat format) {
         BluetoothCodecConfig running = codecStatus.getCodecConfig();
@@ -149,10 +145,10 @@ class A2dpCodecConfig {
         BluetoothCodecConfig request =
                 buildFromRunningConfig(codecStatus)
                         .setSampleRate(
-                                offered.findCodecSampleRate(format.getSampleRate())
+                                offered.findCodecSampleRateFor(format.getSampleRate())
                                         .orElse(running.getSampleRate()))
                         .setBitsPerSample(
-                                offered.findCodecBitsPerSample(format.getEncoding())
+                                offered.findCodecBitsPerSampleFor(format.getEncoding())
                                         .orElse(running.getBitsPerSample()))
                         .build();
         return setCodecConfigPreference(device, codecStatus, request);
