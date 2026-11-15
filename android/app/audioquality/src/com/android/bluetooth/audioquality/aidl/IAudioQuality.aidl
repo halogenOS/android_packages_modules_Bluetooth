@@ -12,6 +12,7 @@ import android.media.AudioFormat;
 import com.android.bluetooth.audioquality.aidl.AudioQuality;
 import com.android.bluetooth.audioquality.aidl.AudioQualityLevel;
 import com.android.bluetooth.audioquality.aidl.IAudioQualityFlow;
+import com.android.bluetooth.audioquality.aidl.IPcmFormatRequestCallback;
 
 /**
  * Lists and sets the audio quality levels of the A2DP codec a headset uses. The Bluetooth stack
@@ -77,18 +78,23 @@ interface IAudioQuality {
      * BluetoothA2dp.setCodecConfigPreference during the connection comes first, so the request
      * does not change it.
      *
-     * Returns SUCCESS once the native stack accepts the request, when the codec runs at the format
-     * already, and while the codec applies an earlier request. The request is then built from the
-     * next codec report, unless a later format request replaces it. Returns
-     * ERROR_ANOTHER_ACTIVE_REQUEST when an app or the developer options
-     * set a codec config for the connection, ERROR_PROFILE_NOT_CONNECTED when device does not have
-     * an A2DP connection with a finished codec negotiation, ERROR_PROFILE_SERVICE_NOT_BOUND while
-     * the A2DP profile of the Bluetooth stack does not run, ERROR_REMOTE_OPERATION_NOT_SUPPORTED
-     * when device cannot use the requested codec config, ERROR_UNKNOWN when the Bluetooth stack
-     * does not accept the request, and ERROR_BLUETOOTH_NOT_ENABLED while Bluetooth is off.
+     * Returns SUCCESS once the native stack accepts the request, and while the codec applies an
+     * earlier request. The request is then built from the next codec report, unless a later format
+     * request replaces it. After SUCCESS, callback gets one call once the request is done: after
+     * the codec report that follows the request the native stack accepted, or when the request
+     * ends without such a report, as when a later format request replaces it, when the native
+     * stack does not accept it or when device disconnects. Any other status ends the request at
+     * once, and callback gets no call. Returns ERROR_ALREADY_IN_TARGET_STATE
+     * when the codec runs at the format already, ERROR_ANOTHER_ACTIVE_REQUEST when an app or the
+     * developer options set a codec config for the connection, ERROR_PROFILE_NOT_CONNECTED when
+     * device does not have an A2DP connection with a finished codec negotiation,
+     * ERROR_PROFILE_SERVICE_NOT_BOUND while the A2DP profile of the Bluetooth stack does not run,
+     * ERROR_REMOTE_OPERATION_NOT_SUPPORTED when device cannot use the requested codec config,
+     * ERROR_UNKNOWN when the Bluetooth stack does not accept the request, and
+     * ERROR_BLUETOOTH_NOT_ENABLED while Bluetooth is off.
      */
     @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
-    int requestPcmFormat(in BluetoothDevice device, in AudioFormat format, in AttributionSource attributionSource);
+    int requestPcmFormat(in BluetoothDevice device, in AudioFormat format, IPcmFormatRequestCallback callback, in AttributionSource attributionSource);
 
     /**
      * Gets the flow that emits the audio quality for device, or null when the Bluetooth stack does

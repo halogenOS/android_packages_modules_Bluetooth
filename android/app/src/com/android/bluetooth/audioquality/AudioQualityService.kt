@@ -141,15 +141,20 @@ class AudioQualityService(
 
     /**
      * Requests the PCM format that the codec used by [device] offers for [format], unless an app
-     * or the developer options set a codec config for the connection.
+     * or the developer options set a codec config for the connection. [onDone] runs once a request
+     * with the outcome SENT or WAITING_FOR_REPORT is done.
      */
-    fun requestPcmFormat(device: BluetoothDevice, format: AudioFormat): PcmFormatRequestResult {
+    fun requestPcmFormat(
+        device: BluetoothDevice,
+        format: AudioFormat,
+        onDone: Runnable,
+    ): PcmFormatRequestResult {
         val a2dp =
             adapterService.a2dpService.getOrNull() ?: return PcmFormatRequestResult.A2dpNotRunning
         if (a2dp.isCodecConfigSetByApp(device)) {
             return PcmFormatRequestResult.CodecConfigSetByApp
         }
-        return PcmFormatRequestResult.Requested(a2dp.requestPcmFormat(device, format))
+        return PcmFormatRequestResult.Requested(a2dp.requestPcmFormat(device, format, onDone))
     }
 
     /**

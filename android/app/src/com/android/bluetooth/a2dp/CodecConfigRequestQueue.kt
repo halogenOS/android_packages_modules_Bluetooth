@@ -36,13 +36,29 @@ internal enum class CodecConfigRequestKind {
  * A codec config request of [kind]. [send] builds the request from a codec status of the device
  * and sends it to the native stack. When the request waited for a codec report,
  * [onDeferredOutcome] gets the outcome of [send], or NOT_CONNECTED when the device disconnected
- * first.
+ * first. [onDone] runs once a request that [CodecConfigRequestQueue.submit] returned SENT or
+ * WAITING_FOR_REPORT for is done: after the codec report that follows the request the native stack
+ * accepted, or when the request ends without such a report.
  */
-internal class CodecConfigRequest(
+internal class CodecConfigRequest
+@JvmOverloads
+constructor(
     val kind: CodecConfigRequestKind,
     val send: Function<BluetoothCodecStatus, CodecConfigRequestResult>,
     val onDeferredOutcome: Consumer<CodecConfigRequestResult>?,
+    val onDone: Runnable? = null,
 )
+
+/**
+ * The request of a device in flight, and the requests waiting for the next codec report of the
+ * device, in the order they were made.
+ */
+private class DeviceRequests(var inFlight: CodecConfigRequest) {
+    /** Whether the native stack accepted [inFlight], whose codec report then ends it. */
+    var isInFlightSent = false
+
+    val waiting = LinkedHashMap<CodecConfigRequestKind, CodecConfigRequest>()
+}
 
 /**
  * Sends the codec config requests for each device to the native stack one at a time. The native
@@ -53,50 +69,70 @@ internal class CodecConfigRequest(
 internal class CodecConfigRequestQueue {
     private val lock = Any()
 
-    /**
-     * The devices with a request in flight, each with the requests waiting for its next codec
-     * report, in the order they were made.
-     */
-    @GuardedBy("lock")
-    private val requestsWaitingForReport =
-        HashMap<BluetoothDevice, LinkedHashMap<CodecConfigRequestKind, CodecConfigRequest>>()
+    @GuardedBy("lock") private val requestsByDevice = HashMap<BluetoothDevice, DeviceRequests>()
 
     /**
      * Sends [request] built from [codecStatus], the latest codec status of [device]. Returns
-     * WAITING_FOR_REPORT while another request for [device] is in flight.
+     * WAITING_FOR_REPORT while another request for [device] is in flight. A waiting request of the
+     * same kind is done then, replaced by [request].
      */
     fun submit(
         device: BluetoothDevice,
         codecStatus: BluetoothCodecStatus,
         request: CodecConfigRequest,
     ): CodecConfigRequestResult {
-        synchronized(lock) {
-            val waiting = requestsWaitingForReport[device]
-            if (waiting != null) {
-                waiting[request.kind] = request
-                return CodecConfigRequestResult.WAITING_FOR_REPORT
+        var replaced: CodecConfigRequest? = null
+        val waits =
+            synchronized(lock) {
+                val requests = requestsByDevice[device]
+                if (requests == null) {
+                    // In flight before the send, so a report that arrives during the send ends it.
+                    requestsByDevice[device] = DeviceRequests(inFlight = request)
+                } else {
+                    replaced = requests.waiting.put(request.kind, request)
+                }
+                requests != null
             }
-            // In flight before the send, so a report that arrives during the send ends the wait.
-            requestsWaitingForReport[device] = LinkedHashMap()
+        if (!waits) {
+            return sendInTurn(device, codecStatus, request)
         }
-        return sendInTurn(device, codecStatus, request)
+        replaced?.onDone?.run()
+        return CodecConfigRequestResult.WAITING_FOR_REPORT
     }
 
-    /** Sends the first request waiting for this report, built from [codecStatus]. */
+    /**
+     * Ends the request in flight, whose report this is, and sends the first request waiting for
+     * this report, built from [codecStatus].
+     */
     fun onCodecStatusReported(device: BluetoothDevice, codecStatus: BluetoothCodecStatus) {
-        val next = synchronized(lock) { takeNextWaiting(device) } ?: return
-        deliver(device, next, sendInTurn(device, codecStatus, next))
+        var reported: CodecConfigRequest? = null
+        val next =
+            synchronized(lock) {
+                val requests = requestsByDevice[device] ?: return
+                if (requests.isInFlightSent) {
+                    reported = requests.inFlight
+                }
+                takeNextInFlight(device, requests)
+            }
+        reported?.onDone?.run()
+        next?.let { deliver(device, it, sendInTurn(device, codecStatus, it)) }
     }
 
     fun onDisconnected(device: BluetoothDevice) {
-        val dropped = synchronized(lock) { requestsWaitingForReport.remove(device) } ?: return
-        dropped.values.forEach { deliver(device, it, CodecConfigRequestResult.NOT_CONNECTED) }
+        val dropped = synchronized(lock) { requestsByDevice.remove(device) } ?: return
+        if (dropped.isInFlightSent) {
+            dropped.inFlight.onDone?.run()
+        }
+        dropped.waiting.values.forEach {
+            deliver(device, it, CodecConfigRequestResult.NOT_CONNECTED)
+        }
     }
 
     /**
      * Sends [request] outside the lock, since the native stack can block the call. When the
      * request leaves nothing in flight, the next waiting request is sent, built from the same
-     * [codecStatus], which no report has replaced.
+     * [codecStatus], which no report has replaced. A request that the native stack accepted after
+     * a report or a disconnection ended its turn is done at once.
      */
     private fun sendInTurn(
         device: BluetoothDevice,
@@ -104,29 +140,49 @@ internal class CodecConfigRequestQueue {
         request: CodecConfigRequest,
     ): CodecConfigRequestResult {
         val outcome = request.send.apply(codecStatus)
-        if (outcome != CodecConfigRequestResult.SENT) {
-            synchronized(lock) { takeNextWaiting(device) }
-                ?.let { next -> deliver(device, next, sendInTurn(device, codecStatus, next)) }
+        val isSent = outcome == CodecConfigRequestResult.SENT
+        var isTurnOver = false
+        val next =
+            synchronized(lock) {
+                val requests = requestsByDevice[device]
+                if (requests == null || requests.inFlight !== request) {
+                    isTurnOver = true
+                    null
+                } else if (isSent) {
+                    requests.isInFlightSent = true
+                    null
+                } else {
+                    takeNextInFlight(device, requests)
+                }
+            }
+        if (isSent && isTurnOver) {
+            request.onDone?.run()
         }
+        next?.let { deliver(device, it, sendInTurn(device, codecStatus, it)) }
         return outcome
     }
 
     /**
-     * Removes and returns the first request waiting for a report of [device], which is then in
-     * flight. Removes [device] from the devices with a request in flight when no request waits.
+     * Makes the first request waiting for a report of [device] the request in flight and returns
+     * it. Removes [device] from the devices with a request in flight when no request waits.
      */
     @GuardedBy("lock")
-    private fun takeNextWaiting(device: BluetoothDevice): CodecConfigRequest? {
-        val waiting = requestsWaitingForReport[device] ?: return null
-        val next = waiting.values.firstOrNull()
+    private fun takeNextInFlight(
+        device: BluetoothDevice,
+        requests: DeviceRequests,
+    ): CodecConfigRequest? {
+        val next = requests.waiting.values.firstOrNull()
         if (next == null) {
-            requestsWaitingForReport.remove(device)
+            requestsByDevice.remove(device)
             return null
         }
-        waiting.remove(next.kind)
+        requests.waiting.remove(next.kind)
+        requests.inFlight = next
+        requests.isInFlightSent = false
         return next
     }
 
+    /** Hands [outcome] to [request], which waited for a report, and ends it unless it is sent. */
     private fun deliver(
         device: BluetoothDevice,
         request: CodecConfigRequest,
@@ -134,5 +190,8 @@ internal class CodecConfigRequestQueue {
     ) {
         Log.i(TAG, "${request.kind} request for $device after waiting for a report: $outcome")
         request.onDeferredOutcome?.accept(outcome)
+        if (outcome != CodecConfigRequestResult.SENT) {
+            request.onDone?.run()
+        }
     }
 }

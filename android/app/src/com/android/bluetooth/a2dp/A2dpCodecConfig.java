@@ -179,16 +179,23 @@ class A2dpCodecConfig implements CodecStatusListener {
                         onDeferredOutcome));
     }
 
-    /** Requests the PCM format that the running codec offers for {@code format}. */
+    /**
+     * Requests the PCM format that the running codec offers for {@code format}. When the result is
+     * SENT or WAITING_FOR_REPORT, {@code onDone} runs once the request is done.
+     */
     CodecConfigRequestResult requestPcmFormat(
-            BluetoothDevice device, BluetoothCodecStatus codecStatus, AudioFormat format) {
+            BluetoothDevice device,
+            BluetoothCodecStatus codecStatus,
+            AudioFormat format,
+            Runnable onDone) {
         return mRequestQueue.submit(
                 device,
                 codecStatus,
                 new CodecConfigRequest(
                         CodecConfigRequestKind.PCM_FORMAT,
                         status -> send(device, status, buildPcmFormatRequest(status, format)),
-                        null));
+                        null,
+                        onDone));
     }
 
     private static BluetoothCodecConfig buildPcmFormatRequest(

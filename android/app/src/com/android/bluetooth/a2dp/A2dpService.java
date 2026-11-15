@@ -750,13 +750,15 @@ public class A2dpService extends ConnectableProfile {
      * {@code format}.
      *
      * @param device the remote Bluetooth device
+     * @param onDone runs once the request is done, when the result is SENT or WAITING_FOR_REPORT
      */
-    public CodecConfigRequestResult requestPcmFormat(BluetoothDevice device, AudioFormat format) {
+    public CodecConfigRequestResult requestPcmFormat(
+            BluetoothDevice device, AudioFormat format, Runnable onDone) {
         BluetoothCodecStatus codecStatus = getCodecStatus(device);
         if (codecStatus == null) {
             return CodecConfigRequestResult.NOT_CONNECTED;
         }
-        return mA2dpCodecConfig.requestPcmFormat(device, codecStatus, format);
+        return mA2dpCodecConfig.requestPcmFormat(device, codecStatus, format, onDone);
     }
 
     /** Returns the object that stores which codecs are encoded in hardware offload. */
