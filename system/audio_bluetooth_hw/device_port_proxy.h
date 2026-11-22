@@ -27,6 +27,8 @@
 #include <optional>
 #include <unordered_map>
 
+#include "BluetoothAudioSession.h"
+
 enum class BluetoothStreamState : uint8_t;
 
 namespace android {
@@ -159,6 +161,7 @@ private:
 namespace aidl {
 
 using ::aidl::android::hardware::bluetooth::audio::BluetoothAudioStatus;
+using ::aidl::android::hardware::bluetooth::audio::PcmDataPath;
 using ::aidl::android::hardware::bluetooth::audio::SessionType;
 
 class BluetoothAudioPortAidl : public BluetoothAudioPort {
@@ -220,12 +223,14 @@ protected:
   // WR to support Mono: True if fetching Stereo and mixing into Mono
   bool is_stereo_to_mono_ = false;
   virtual bool in_use() const;
+  PcmDataPath GetStartedPcmDataPath() const;
 
 private:
   mutable std::mutex cv_mutex_;
   std::condition_variable internal_cv_;
   stream_latency_mode_callback_t latency_mode_callback_;
   void* latency_mode_callback_cookie_;
+  PcmDataPath started_pcm_data_path_;
 
   // Check and initialize session type for |devices| If failed, this
   // BluetoothAudioPortAidl is not initialized and must be deleted.

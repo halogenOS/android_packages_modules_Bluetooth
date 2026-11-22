@@ -254,6 +254,8 @@ void BluetoothAudioPortHidl::ControlResultHandler(const BluetoothAudioStatusHidl
     case BluetoothStreamState::STARTING:
       if (status == BluetoothAudioStatusHidl::SUCCESS) {
         state_ = BluetoothStreamState::STARTED;
+        started_pcm_data_path_ =
+                BluetoothAudioSessionControl_2_1::GetPcmDataPath(session_type_hidl_);
       } else {
         // Set to standby since the stack may be busy switching between outputs
         LOG(WARNING) << "control_result_cb: status=" << toString(status)
@@ -307,6 +309,11 @@ void BluetoothAudioPortHidl::SessionChangedHandler() {
 
 bool BluetoothAudioPortHidl::in_use() const {
   return cookie_ != android::bluetooth::audio::kObserversCookieUndefined;
+}
+
+PcmDataPath BluetoothAudioPortHidl::GetStartedPcmDataPath() const {
+  std::lock_guard<std::mutex> port_lock(cv_mutex_);
+  return started_pcm_data_path_;
 }
 
 bool BluetoothAudioPortHidl::GetPreferredDataIntervalUs(size_t* interval_us) const {
@@ -476,8 +483,10 @@ size_t BluetoothAudioPortHidlOut::WriteData(const void* buffer, size_t bytes) co
   if (!BluetoothAudioPortHidl::in_use()) {
     return 0;
   }
+  const PcmDataPath data_path = GetStartedPcmDataPath();
   if (!BluetoothAudioPortHidl::is_stereo_to_mono_) {
-    return BluetoothAudioSessionControl_2_1::OutWritePcmData(session_type_hidl_, buffer, bytes);
+    return BluetoothAudioSessionControl_2_1::OutWritePcmData(session_type_hidl_, data_path, buffer,
+                                                             bytes);
   }
 
   // WAR to mix the stereo into Mono (16 bits per sample)
@@ -489,7 +498,7 @@ size_t BluetoothAudioPortHidlOut::WriteData(const void* buffer, size_t bytes) co
   std::unique_ptr<int16_t[]> dst{new int16_t[write_frames]};
   downmix_to_mono_i16_from_stereo_i16(dst.get(), src, write_frames);
   // a frame is 16 bits, and the size of a mono frame is equal to half a stereo.
-  return BluetoothAudioSessionControl_2_1::OutWritePcmData(session_type_hidl_, dst.get(),
+  return BluetoothAudioSessionControl_2_1::OutWritePcmData(session_type_hidl_, data_path, dst.get(),
                                                            write_frames * 2) *
          2;
 }
@@ -498,7 +507,8 @@ size_t BluetoothAudioPortHidlIn::ReadData(void* buffer, size_t bytes) const {
   if (!BluetoothAudioPortHidl::in_use()) {
     return 0;
   }
-  return BluetoothAudioSessionControl_2_1::InReadPcmData(session_type_hidl_, buffer, bytes);
+  return BluetoothAudioSessionControl_2_1::InReadPcmData(session_type_hidl_,
+                                                         GetStartedPcmDataPath(), buffer, bytes);
 }
 
 bool BluetoothAudioPortHidlIn::LoadAudioConfig(audio_config_t* audio_cfg) const {

@@ -23,6 +23,7 @@
 #include <mutex>
 #include <unordered_map>
 
+#include "BluetoothAudioSession_2_1.h"
 #include "device_port_proxy.h"
 
 enum class BluetoothStreamState : uint8_t;
@@ -82,10 +83,12 @@ protected:
   bool is_stereo_to_mono_ = false;
 
   bool in_use() const;
+  PcmDataPath GetStartedPcmDataPath() const;
 
 private:
   mutable std::mutex cv_mutex_;
   std::condition_variable internal_cv_;
+  PcmDataPath started_pcm_data_path_;
 
   bool init_session_type(audio_devices_t device);
 

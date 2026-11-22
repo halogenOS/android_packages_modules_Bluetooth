@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-#include "device_port_proxy.h"
 #define LOG_TAG "BTAudioHalStream"
+
+#include "stream_apis.h"
 
 #include <android-base/logging.h>
 #include <android-base/stringprintf.h>
@@ -28,7 +29,6 @@
 #include <memory>
 
 #include "BluetoothAudioSession.h"
-#include "stream_apis.h"
 #include "utils.h"
 
 using ::android::base::StringPrintf;
