@@ -57,6 +57,10 @@ bool btif_a2dp_source_restart_session(const RawAddress& old_peer_address,
 // streaming session for |peer_address|.
 bool btif_a2dp_source_end_session(const RawAddress& peer_address);
 
+// Turns L2CAP rate control for the active peer at |peer_address| on while its LDAC bitrate is
+// Adaptive, and off otherwise.
+void btif_a2dp_source_update_rate_control(const RawAddress& peer_address);
+
 // Update allowed low latency modes for the active session.
 void btif_a2dp_source_allow_low_latency_audio(bool allowed);
 

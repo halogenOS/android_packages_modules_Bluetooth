@@ -59,6 +59,7 @@ struct btif_av_peer_is_source btif_av_peer_is_source;
 struct btif_av_peer_prefers_mandatory_codec btif_av_peer_prefers_mandatory_codec;
 struct btif_av_peer_supports_3mbps btif_av_peer_supports_3mbps;
 struct btif_av_report_source_codec_state btif_av_report_source_codec_state;
+struct btif_av_report_source_encoder_bitrate_changed btif_av_report_source_encoder_bitrate_changed;
 struct btif_av_set_audio_delay btif_av_set_audio_delay;
 struct btif_av_set_dynamic_audio_buffer_size btif_av_set_dynamic_audio_buffer_size;
 struct btif_av_set_low_latency btif_av_set_low_latency;
@@ -191,6 +192,10 @@ bool btif_av_peer_prefers_mandatory_codec(const RawAddress& peer_address,
 bool btif_av_peer_supports_3mbps(const RawAddress& peer_address, const A2dpType local_a2dp_type) {
   inc_func_call_count(__func__);
   return test::mock::btif_av::btif_av_peer_supports_3mbps(peer_address, local_a2dp_type);
+}
+void btif_av_report_source_encoder_bitrate_changed() {
+  inc_func_call_count(__func__);
+  test::mock::btif_av::btif_av_report_source_encoder_bitrate_changed();
 }
 void btif_av_report_source_codec_state(
         const RawAddress& peer_address, const btav_a2dp_codec_config_t& codec_config,

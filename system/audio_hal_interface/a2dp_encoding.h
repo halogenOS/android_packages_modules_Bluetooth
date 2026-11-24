@@ -17,6 +17,7 @@
 #pragma once
 
 #include <iomanip>
+#include <optional>
 #include <sstream>
 #include <vector>
 
@@ -84,6 +85,8 @@ struct ahal_codec_configuration {
   int codec_bitrate;
   uint8_t codec_specific_information_elements[AVDT_CODEC_SIZE];
   btav_a2dp_codec_config_t codec_config;
+  // Set for LDAC: the bitrate set for the peer.
+  std::optional<btav_a2dp_ldac_bitrate_t> ldac_bitrate;
 
   std::string ToString() const;
 };

@@ -1388,6 +1388,8 @@ public class AdapterService extends Service {
                         new A2dpService(
                                 this, mStorage, mActiveDeviceManager, mCompanionDeviceManager);
                 a2dpService.registerCodecStatusListener(mAudioQualityService);
+                a2dpService.registerEncoderBitrateListener(
+                        mAudioQualityService::onEncoderBitrateChanged);
                 yield a2dpService;
             }
             case BluetoothProfile.A2DP_SINK -> new A2dpSinkService(this);

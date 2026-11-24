@@ -351,13 +351,131 @@ struct btav_a2dp_codec_quality_level_t {
   btav_a2dp_quality_bitrate_t bitrate;
 };
 
+// LDAC sends one bitrate per frame length at 44.1 and 88.2 kHz, and another one at 48 and 96 kHz.
+enum class btav_a2dp_ldac_rate_family_t {
+  k44_1kHz,  // 44.1 and 88.2 kHz
+  k48kHz,    // 48 and 96 kHz
+};
+
+// A value for each LDAC rate family.
+template <typename T>
+struct btav_a2dp_ldac_per_rate_family_t {
+  T at_44_1_khz;
+  T at_48_khz;
+
+  const T& operator[](btav_a2dp_ldac_rate_family_t family) const {
+    switch (family) {
+      case btav_a2dp_ldac_rate_family_t::k44_1kHz:
+        return at_44_1_khz;
+      case btav_a2dp_ldac_rate_family_t::k48kHz:
+        return at_48_khz;
+    }
+  }
+};
+
+// The lowest and highest frame length LDAC Adaptive moves between. A frame length is in bytes and
+// includes the frame header, the one value that sets the bitrate exactly at every sample rate.
+struct btav_a2dp_ldac_frame_range_t {
+  int min_frame_bytes;
+  int max_frame_bytes;
+};
+
+// The levels LDAC hardware offload runs at outside its adaptive mode.
+enum class btav_a2dp_ldac_offload_level_t {
+  kHigh,
+  kMid,
+  kLow,
+};
+
+// LDAC Adaptive: the software encoder moves within the frame range of the running rate family, and
+// hardware offload runs its adaptive mode.
+struct btav_a2dp_ldac_adaptive_bitrate_t {
+  btav_a2dp_ldac_per_rate_family_t<btav_a2dp_ldac_frame_range_t> frame_range;
+};
+
+// LDAC at one frame length in bytes per rate family in the software encoder, and at a level in
+// hardware offload.
+struct btav_a2dp_ldac_fixed_bitrate_t {
+  btav_a2dp_ldac_per_rate_family_t<int> frame_bytes;
+  btav_a2dp_ldac_offload_level_t offload_level;
+};
+
+// The bitrate LDAC runs at for a peer. A software encoder that runs for the peer applies a new one
+// from its next packet, and hardware offload at the next stream start.
+using btav_a2dp_ldac_bitrate_t =
+        std::variant<btav_a2dp_ldac_adaptive_bitrate_t, btav_a2dp_ldac_fixed_bitrate_t>;
+
+// The bitrate LDAC sends at one frame length in bytes, for each rate family.
+struct btav_a2dp_ldac_frame_bitrate_t {
+  int frame_bytes;
+  btav_a2dp_ldac_per_rate_family_t<btav_a2dp_fixed_bitrate_t> bitrate;
+};
+
+// The frame length in bytes LDAC hardware offload encodes at, for each level.
+struct btav_a2dp_ldac_offload_frame_bytes_t {
+  int high;
+  int mid;
+  int low;
+};
+
+// What the LDAC bitrate for a peer can be set to, for the channel mode of the stream to the peer.
+struct btav_a2dp_ldac_bitrate_scale_t {
+  // The bitrate of every frame length LDAC encodes, shortest first, one byte apart.
+  std::vector<btav_a2dp_ldac_frame_bitrate_t> values;
+  // The frame lengths the user can set while Granular selection is off, shortest first.
+  std::vector<int> step_frame_bytes;
+  btav_a2dp_ldac_offload_frame_bytes_t offload_frame_bytes;
+  // The range Adaptive moves in when the user does not set one.
+  btav_a2dp_ldac_frame_range_t default_adaptive_range;
+  // The longest frame in bytes that fits the link to the peer, set while the stream is open.
+  std::optional<int> link_max_frame_bytes;
+};
+
 // The quality levels of an A2DP source codec and the level it runs at.
 struct btav_a2dp_codec_quality_t {
   // Empty for a codec that runs at one fixed quality.
   std::vector<btav_a2dp_codec_quality_level_t> levels;
   // Unset while the codec runs at a setting selected by none of its levels.
   std::optional<int64_t> current_quality_mode;
+  // Set while the codec is LDAC.
+  std::optional<btav_a2dp_ldac_bitrate_scale_t> ldac_bitrate_scale;
 };
+
+// The bitrate the A2DP LDAC software encoder of the phone ran at for the last packet it sent.
+struct btav_a2dp_ldac_encoder_reading_t {
+  btav_a2dp_fixed_bitrate_t bitrate;
+  int sample_rate_hz;
+  // The rate family of |sample_rate_hz|, whose bitrate the encoder runs at.
+  btav_a2dp_ldac_rate_family_t rate_family;
+};
+
+// The LDAC bitrate the audio HAL session with a peer encodes at in hardware offload.
+struct btav_a2dp_ldac_offload_reading_t {
+  int sample_rate_hz;
+  btav_a2dp_ldac_rate_family_t rate_family;
+  // Unset while hardware offload runs its adaptive mode.
+  std::optional<btav_a2dp_ldac_offload_level_t> offload_level;
+};
+
+// Why the phone does not return an LDAC bitrate reading for a peer.
+enum class btav_a2dp_ldac_reading_unavailable_t {
+  // The phone encodes for the active peer only.
+  kNotActivePeer,
+  // The codec the peer uses is not LDAC.
+  kUnsupportedByCodec,
+  // The encoder has not sent a packet since it started for the peer, or no audio HAL session has
+  // started with the peer.
+  kNoPacketSent,
+};
+
+// The bitrate the A2DP LDAC software encoder runs at for a peer, read from the encoder, or why the
+// reading is unavailable.
+using btav_a2dp_ldac_encoder_bitrate_t =
+        std::variant<btav_a2dp_ldac_encoder_reading_t, btav_a2dp_ldac_reading_unavailable_t>;
+
+// The LDAC bitrate hardware offload encodes at for a peer, or why the reading is unavailable.
+using btav_a2dp_ldac_offload_bitrate_t =
+        std::variant<btav_a2dp_ldac_offload_reading_t, btav_a2dp_ldac_reading_unavailable_t>;
 
 namespace std {
 template <>

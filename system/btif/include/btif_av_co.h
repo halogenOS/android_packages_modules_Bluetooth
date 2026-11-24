@@ -88,6 +88,21 @@ A2dpCodecConfig* bta_av_get_a2dp_current_codec(void);
 // nullptr.
 A2dpCodecConfig* bta_av_get_a2dp_peer_current_codec(const RawAddress& peer_address);
 
+// Sets the LDAC bitrate of the peer at |peer_address|. Returns false when the peer is unknown or
+// has no LDAC codec. The codec lock is held during the call.
+bool bta_av_co_set_ldac_bitrate(const RawAddress& peer_address,
+                                const btav_a2dp_ldac_bitrate_t& bitrate);
+
+// Gets the bitrate of the last packet the LDAC software encoder sent for the peer at
+// |peer_address|, or the reason the reading is unavailable. The function locks the codec lock for
+// the call.
+btav_a2dp_ldac_encoder_bitrate_t bta_av_co_get_ldac_encoder_bitrate(const RawAddress& peer_address);
+
+// Gets the LDAC bitrate the last audio HAL session with the peer at |peer_address| runs at in
+// hardware offload, or the reason the reading is unavailable. The function locks the codec lock for
+// the call.
+btav_a2dp_ldac_offload_bitrate_t bta_av_co_get_ldac_offload_bitrate(const RawAddress& peer_address);
+
 // Gets the A2DP effective frame size from the current encoder.
 // Returns the effective frame size if the encoder is configured, otherwise 0.
 int bta_av_co_get_encoder_effective_frame_size(const RawAddress& peer_address);

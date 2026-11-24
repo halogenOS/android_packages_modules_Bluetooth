@@ -35,8 +35,10 @@
 #include <cstdint>
 #include <cstring>
 #include <future>
+#include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "audio_hal_interface/a2dp_encoding.h"
@@ -56,7 +58,6 @@
 #include "stack/include/a2dp_api.h"
 #include "stack/include/a2dp_codec_api.h"
 #include "stack/include/a2dp_sbc_constants.h"
-#include "stack/include/a2dp_vendor_ldac_constants.h"
 #include "stack/include/avdt_api.h"
 #include "stack/include/bt_hdr.h"
 #include "stack/include/btm_iso_api.h"
@@ -498,13 +499,49 @@ static uint16_t btif_a2dp_get_peer_mtu(A2dpCodecConfig* a2dp_config) {
   return peer_mtu;
 }
 
+// Gets the LDAC bitrate set for the peer of |a2dp_codec_config|, or nothing for any codec but LDAC.
+static std::optional<btav_a2dp_ldac_bitrate_t> get_ldac_bitrate(
+        A2dpCodecConfig* a2dp_codec_config) {
+  A2dpLdacBitrateCodec* ldac_bitrate_codec = a2dp_codec_config->getLdacBitrateCodec();
+  if (ldac_bitrate_codec == nullptr) {
+    return std::nullopt;
+  }
+  return ldac_bitrate_codec->getLdacBitrate();
+}
+
+// Gets the LDAC bitrate set for the peer of |a2dp_codec_config| for an audio HAL session that
+// starts, or nothing for any codec but LDAC.
+static std::optional<btav_a2dp_ldac_bitrate_t> get_ldac_bitrate_for_new_session(
+        A2dpCodecConfig* a2dp_codec_config) {
+  A2dpLdacBitrateCodec* ldac_bitrate_codec = a2dp_codec_config->getLdacBitrateCodec();
+  if (ldac_bitrate_codec == nullptr) {
+    return std::nullopt;
+  }
+  return ldac_bitrate_codec->getLdacBitrateForNewSession();
+}
+
 // Rate control is active only when using LDAC ABR quality mode.
 // It is disabled for all other codecs or LDAC is not in ABR mode.
 static bool get_rate_control_enabled(A2dpCodecConfig* a2dp_codec_config) {
-  btav_a2dp_codec_config_t codec_config = a2dp_codec_config->getCodecConfig();
-  return codec_config.codec_type == BTAV_A2DP_CODEC_INDEX_SOURCE_LDAC &&
-         (codec_config.codec_specific_1 == 0 ||
-          codec_config.codec_specific_1 % 10 == A2DP_LDAC_QUALITY_ABR);
+  std::optional<btav_a2dp_ldac_bitrate_t> ldac_bitrate = get_ldac_bitrate(a2dp_codec_config);
+  return ldac_bitrate && std::holds_alternative<btav_a2dp_ldac_adaptive_bitrate_t>(*ldac_bitrate);
+}
+
+static void update_rate_control(const RawAddress& peer_address,
+                                A2dpCodecConfig* a2dp_codec_config) {
+  if (com_android_bluetooth_flags_ldac_rate_control()) {
+    stack::l2cap::get_interface().L2CA_SetRateControlEnabled(
+            peer_address, get_rate_control_enabled(a2dp_codec_config));
+  }
+}
+
+void btif_a2dp_source_update_rate_control(const RawAddress& peer_address) {
+  A2dpCodecConfig* a2dp_codec_config = bta_av_get_a2dp_current_codec();
+  if (a2dp_codec_config == nullptr) {
+    log::error("cannot update rate control for {}: current codec is not set", peer_address);
+    return;
+  }
+  update_rate_control(peer_address, a2dp_codec_config);
 }
 
 // Sets up the encoder and the audio HAL session for the peer.
@@ -533,10 +570,7 @@ static void btif_a2dp_source_set_up_session(const RawAddress& peer_address) {
   encoder_interface->encoder_init(&peer_params, a2dp_codec_config, btif_a2dp_source_read_callback,
                                   btif_a2dp_source_enqueue_callback);
 
-  if (com_android_bluetooth_flags_ldac_rate_control()) {
-    stack::l2cap::get_interface().L2CA_SetRateControlEnabled(
-            peer_address, get_rate_control_enabled(a2dp_codec_config));
-  }
+  update_rate_control(peer_address, a2dp_codec_config);
 
   // Save a local copy of the encoder_interval_ms
   btif_a2dp_source_cb.encoder_interface = encoder_interface;
@@ -549,6 +583,7 @@ static void btif_a2dp_source_set_up_session(const RawAddress& peer_address) {
             .preferred_encoding_interval_us = bta_av_co_get_encoder_preferred_interval_us(),
             .codec_bitrate = a2dp_codec_config->getTrackBitRate(),
             .codec_config = a2dp_codec_config->getCodecConfig(),
+            .ldac_bitrate = get_ldac_bitrate_for_new_session(a2dp_codec_config),
     };
     a2dp_codec_config->copyOutOtaCodecConfig(config.codec_specific_information_elements);
 

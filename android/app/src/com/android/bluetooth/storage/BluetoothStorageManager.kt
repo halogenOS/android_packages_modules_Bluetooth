@@ -545,6 +545,29 @@ constructor(
             builder.putDevices(device.address, deviceBuilder.build()).build()
         }
 
+    /** Gets the LDAC bitrate stored for [device], or null when none is stored. */
+    fun getLdacBitrate(device: BluetoothDevice): LdacBitrateSettings? =
+        currentStorage.devicesMap[device.address]
+            ?.a2DpSettings
+            ?.takeIf { it.hasLdacBitrate() }
+            ?.ldacBitrate
+
+    fun setLdacBitrate(device: BluetoothDevice, bitrate: LdacBitrateSettings) =
+        dataStore.blockingUpdateData { storage ->
+            val builder = storage.toBuilder()
+            val deviceBuilder = builder.getExistingOrNewDeviceBuilder(device)
+
+            val settingsBuilder = deviceBuilder.a2DpSettings.toBuilder()
+            if (settingsBuilder.hasLdacBitrate() && settingsBuilder.ldacBitrate == bitrate) {
+                return@blockingUpdateData storage
+            }
+            settingsBuilder.ldacBitrate = bitrate
+            logEvent(device, "a2dp stored LDAC bitrate is $bitrate")
+
+            deviceBuilder.setA2DpSettings(settingsBuilder.build())
+            builder.putDevices(device.address, deviceBuilder.build()).build()
+        }
+
     /** Gets whether [codecType] is chosen for hardware offload, or null without a choice. */
     fun getA2dpCodecOffloaded(codecType: BluetoothCodecType): Boolean? =
         currentStorage.a2DpCodecOffloadedMap[codecType.codecId]

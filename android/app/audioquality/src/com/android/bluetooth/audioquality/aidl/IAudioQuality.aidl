@@ -13,11 +13,13 @@ import com.android.bluetooth.audioquality.aidl.AudioQuality;
 import com.android.bluetooth.audioquality.aidl.AudioQualityLevel;
 import com.android.bluetooth.audioquality.aidl.IAudioQualityFlow;
 import com.android.bluetooth.audioquality.aidl.IPcmFormatRequestCallback;
+import com.android.bluetooth.audioquality.aidl.LdacBitrate;
 
 /**
- * Lists and sets the audio quality levels of the A2DP codec a headset uses. The Bluetooth stack
- * stores the level set for each headset and codec, and sets it again on every connection. It also
- * sets which codecs the phone encodes in hardware offload, for every headset.
+ * Lists and sets the audio quality levels of the A2DP codec a headset uses, and the LDAC bitrate of
+ * a headset. The Bluetooth stack stores the level set for each headset and codec, and the LDAC
+ * bitrate for each headset, and sets them again on every connection. It also sets which codecs the
+ * phone encodes in hardware offload, for every headset.
  *
  * Callers granted BLUETOOTH_PRIVILEGED get it through AudioQualityServiceBinding, which binds the
  * service of the Bluetooth app with the name of this interface as action. Each method has a
@@ -52,6 +54,21 @@ interface IAudioQuality {
      */
     @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
     int setLevel(in BluetoothDevice device, in AudioQualityLevel level, in AttributionSource attributionSource);
+
+    /**
+     * Sets the LDAC bitrate for device, while device uses LDAC. The Bluetooth stack stores it for
+     * the headset and sets it again each time the headset connects. A software encoder that runs
+     * for device applies the bitrate from the next packet it sends, without a stop of the stream,
+     * and hardware offload applies it when the next stream starts. Flows emit the quality with the
+     * new bitrate.
+     *
+     * Returns SUCCESS once the Bluetooth stack stores the bitrate and the native stack applies it,
+     * ERROR_BAD_PARAMETERS for a frame length outside LdacBitrateScale.values,
+     * ERROR_PROFILE_NOT_CONNECTED while device does not use LDAC or the native stack does not have
+     * an LDAC codec for it, and ERROR_BLUETOOTH_NOT_ENABLED while Bluetooth is off.
+     */
+    @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
+    int setLdacBitrate(in BluetoothDevice device, in LdacBitrate bitrate, in AttributionSource attributionSource);
 
     /**
      * Sets for every headset whether the phone encodes codecType, one of the codecs listed by

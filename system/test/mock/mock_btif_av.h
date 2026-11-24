@@ -282,6 +282,16 @@ struct btif_av_peer_supports_3mbps {
 };
 extern struct btif_av_peer_supports_3mbps btif_av_peer_supports_3mbps;
 
+// Name: btif_av_report_source_encoder_bitrate_changed
+// Params: void
+// Return: void
+struct btif_av_report_source_encoder_bitrate_changed {
+  std::function<void(void)> body{[](void) {}};
+  void operator()(void) { body(); }
+};
+extern struct btif_av_report_source_encoder_bitrate_changed
+        btif_av_report_source_encoder_bitrate_changed;
+
 // Name: btif_av_report_source_codec_state
 // Params: const RawAddress& peer_address, const btav_a2dp_codec_config_t&
 // codec_config, const btav_a2dp_codec_quality_t&

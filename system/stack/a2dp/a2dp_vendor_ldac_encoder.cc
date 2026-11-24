@@ -21,9 +21,15 @@
 
 #include <stdio.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
+#include <variant>
 
+#include "btif/include/btif_av.h"
 #include "hardware/bt_av.h"
 #include "ldacBT.h"
 #include "stack/include/a2dp_codec_api.h"
@@ -41,7 +47,6 @@
 #include "common/time_util.h"
 #include "internal_include/bt_target.h"
 #include "osi/include/allocator.h"
-#include "osi/include/properties.h"
 #include "stack/include/a2dp_vendor_ldac.h"
 #include "stack/include/bt_hdr.h"
 
@@ -49,8 +54,17 @@
 // Encoder for LDAC Source Codec
 //
 
-// Initial EQMID for ABR mode.
-#define LDAC_ABR_MODE_EQMID LDACBT_EQMID_SQ
+// EQMID the encoder starts at, before it runs at the bitrate set for the peer. Adaptive starts
+// at it too, and moves from it into its range.
+#define LDAC_INITIAL_EQMID LDACBT_EQMID_SQ
+
+// Lowest frame length of the default range of Adaptive: 330 kbps at 48 and 96 kHz, 303 kbps at
+// 44.1 and 88.2 kHz, chosen by the user.
+#define LDAC_DEFAULT_ADAPTIVE_MIN_FRAME_BYTES 110
+
+// Product choice: the highest step, 1020 kbps at 48 and 96 kHz, above the frame lengths of the
+// quality modes of LDAC.
+#define LDAC_HIGHEST_STEP_FRAME_BYTES 340
 
 // A2DP LDAC encoder interval in milliseconds
 #define A2DP_LDAC_ENCODER_INTERVAL_MS 20
@@ -70,7 +84,6 @@ typedef struct {
   uint32_t sample_rate;
   uint8_t channel_mode;
   uint8_t bits_per_sample;
-  int quality_mode_index;
   int pcm_wlength;
   LDACBT_SMPL_FMT_T pcm_fmt;
 } tA2DP_LDAC_ENCODER_PARAMS;
@@ -105,10 +118,11 @@ typedef struct {
 
   HANDLE_LDAC_BT ldac_handle;
   bool has_ldac_handle;  // True if ldac_handle is valid
+  int bitrate_kbps;      // Of the last packet, 0 before the first
 
   HANDLE_LDAC_ABR ldac_abr_handle;
   bool has_ldac_abr_handle;
-  int last_ldac_abr_eqmid;
+  int last_ldac_abr_frame_bytes;
   size_t ldac_abr_adjustments;
 
   tA2DP_FEEDING_PARAMS feeding_params;
@@ -118,9 +132,20 @@ typedef struct {
   a2dp_ldac_encoder_stats_t stats;
 } tA2DP_LDAC_ENCODER_CB;
 
-static bool ldac_abr_loaded = true;  // the library is statically linked
-
 static tA2DP_LDAC_ENCODER_CB a2dp_ldac_encoder_cb;
+
+// What the thread that encodes shares with the codec configs, which run on other threads.
+struct LdacEncoderSharedState {
+  // The codec config the encoder runs for, nullptr while it does not run.
+  const A2dpCodecConfig* codec_config;
+  // Set on |codec_config|, and applied before the next packet.
+  std::optional<btav_a2dp_ldac_bitrate_t> pending_bitrate;
+  // Of the last packet.
+  std::optional<btav_a2dp_ldac_encoder_reading_t> reading;
+};
+
+static std::mutex shared_state_mutex;
+static LdacEncoderSharedState shared_state;
 
 static void a2dp_vendor_ldac_encoder_update(A2dpCodecConfig* a2dp_codec_config,
                                             bool* p_restart_input, bool* p_restart_output,
@@ -129,8 +154,9 @@ static void a2dp_ldac_get_num_frame_iteration(uint8_t* num_of_iterations, uint8_
                                               uint64_t timestamp_us);
 static void a2dp_ldac_encode_frames(uint8_t nb_frame);
 static bool a2dp_ldac_read_feeding(uint8_t* read_buffer, uint32_t* bytes_read);
-static uint16_t adjust_effective_mtu(const tA2DP_ENCODER_INIT_PEER_PARAMS& peer_params);
-static std::string quality_mode_index_to_name(int quality_mode_index);
+static uint16_t adjust_effective_mtu(uint16_t peer_mtu);
+static std::optional<int> a2dp_ldac_max_frame_bytes_of_link(uint16_t peer_mtu);
+static void a2dp_ldac_apply_bitrate(const btav_a2dp_ldac_bitrate_t& bitrate);
 
 bool A2DP_VendorLoadEncoderLdac(void) {
   // Nothing to do - the library is statically linked
@@ -156,7 +182,7 @@ void a2dp_vendor_ldac_encoder_init(const tA2DP_ENCODER_INIT_PEER_PARAMS* p_peer_
   a2dp_ldac_encoder_cb.timestamp = 0;
   a2dp_ldac_encoder_cb.ldac_abr_handle = NULL;
   a2dp_ldac_encoder_cb.has_ldac_abr_handle = false;
-  a2dp_ldac_encoder_cb.last_ldac_abr_eqmid = -1;
+  a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes = -1;
   a2dp_ldac_encoder_cb.ldac_abr_adjustments = 0;
 
   a2dp_ldac_encoder_cb.use_SCMS_T = false;
@@ -199,7 +225,14 @@ static void a2dp_vendor_ldac_encoder_update(A2dpCodecConfig* a2dp_codec_config,
     return;
   }
   const uint8_t* p_codec_info = codec_info;
-  btav_a2dp_codec_config_t codec_config = a2dp_codec_config->getCodecConfig();
+  A2dpLdacBitrateCodec* ldac_bitrate_codec = a2dp_codec_config->getLdacBitrateCodec();
+  log::assert_that(ldac_bitrate_codec != nullptr,
+                   "assert failed: the LDAC encoder runs for the LDAC source codec only");
+  {
+    // Registered before the bitrate is read, so the bitrate set next applies at the next packet.
+    std::lock_guard<std::mutex> lock(shared_state_mutex);
+    shared_state = {.codec_config = a2dp_codec_config};
+  }
 
   // The feeding parameters
   tA2DP_FEEDING_PARAMS* p_feeding_params = &a2dp_ldac_encoder_cb.feeding_params;
@@ -214,55 +247,6 @@ static void a2dp_vendor_ldac_encoder_update(A2dpCodecConfig* a2dp_codec_config,
   p_encoder_params->sample_rate = a2dp_ldac_encoder_cb.feeding_params.sample_rate;
   p_encoder_params->channel_mode = A2DP_VendorGetChannelModeCodeLdac(p_codec_info);
 
-  // Set the quality mode index
-  int old_quality_mode_index = p_encoder_params->quality_mode_index;
-  p_encoder_params->quality_mode_index =
-          a2dp_vendor_ldac_running_quality_mode(codec_config.codec_specific_1);
-  log::info("setting quality mode to {}",
-            quality_mode_index_to_name(p_encoder_params->quality_mode_index));
-
-  int ldac_eqmid = LDAC_ABR_MODE_EQMID;
-  if (p_encoder_params->quality_mode_index == A2DP_LDAC_QUALITY_ABR) {
-    if (!ldac_abr_loaded) {
-      p_encoder_params->quality_mode_index = A2DP_LDAC_QUALITY_MID;
-      log::warn("LDAC ABR library is not loaded, resetting quality mode to {}",
-                quality_mode_index_to_name(p_encoder_params->quality_mode_index));
-    } else {
-      log::info("changing mode from {} to {}", quality_mode_index_to_name(old_quality_mode_index),
-                quality_mode_index_to_name(p_encoder_params->quality_mode_index));
-      if (a2dp_ldac_encoder_cb.ldac_abr_handle != NULL) {
-        log::info("already in LDAC ABR mode, do nothing.");
-      } else {
-        log::info("get and init LDAC ABR handle.");
-        a2dp_ldac_encoder_cb.ldac_abr_handle = ldac_ABR_get_handle();
-        if (a2dp_ldac_encoder_cb.ldac_abr_handle != NULL) {
-          a2dp_ldac_encoder_cb.has_ldac_abr_handle = true;
-          a2dp_ldac_encoder_cb.last_ldac_abr_eqmid = -1;
-          a2dp_ldac_encoder_cb.ldac_abr_adjustments = 0;
-          ldac_ABR_Init(a2dp_ldac_encoder_cb.ldac_abr_handle, A2DP_LDAC_ENCODER_INTERVAL_MS);
-        } else {
-          p_encoder_params->quality_mode_index = A2DP_LDAC_QUALITY_MID;
-          log::info("get LDAC ABR handle failed, resetting quality mode to {}.",
-                    quality_mode_index_to_name(p_encoder_params->quality_mode_index));
-        }
-      }
-    }
-  } else {
-    ldac_eqmid = p_encoder_params->quality_mode_index;
-    log::info("in {} mode, free LDAC ABR handle.", quality_mode_index_to_name(ldac_eqmid));
-    if (a2dp_ldac_encoder_cb.has_ldac_abr_handle) {
-      ldac_ABR_free_handle(a2dp_ldac_encoder_cb.ldac_abr_handle);
-      a2dp_ldac_encoder_cb.ldac_abr_handle = NULL;
-      a2dp_ldac_encoder_cb.has_ldac_abr_handle = false;
-      a2dp_ldac_encoder_cb.last_ldac_abr_eqmid = -1;
-      a2dp_ldac_encoder_cb.ldac_abr_adjustments = 0;
-    }
-  }
-
-  if (p_encoder_params->quality_mode_index != old_quality_mode_index) {
-    *p_config_updated = true;
-  }
-
   p_encoder_params->pcm_wlength = a2dp_ldac_encoder_cb.feeding_params.bits_per_sample >> 3;
   // Set the Audio format from pcm_wlength
   p_encoder_params->pcm_fmt = LDACBT_SMPL_FMT_S16;
@@ -275,20 +259,17 @@ static void a2dp_vendor_ldac_encoder_update(A2dpCodecConfig* a2dp_codec_config,
   }
 
   const tA2DP_ENCODER_INIT_PEER_PARAMS& peer_params = a2dp_ldac_encoder_cb.peer_params;
-  a2dp_ldac_encoder_cb.TxAaMtuSize = adjust_effective_mtu(peer_params);
+  a2dp_ldac_encoder_cb.TxAaMtuSize = adjust_effective_mtu(peer_params.peer_mtu);
   log::info("MTU={}, peer_mtu={}", a2dp_ldac_encoder_cb.TxAaMtuSize, peer_params.peer_mtu);
-  log::info(
-          "sample_rate: {} channel_mode: {} quality_mode_index: {} pcm_wlength: {} "
-          "pcm_fmt: {}",
-          p_encoder_params->sample_rate, p_encoder_params->channel_mode,
-          p_encoder_params->quality_mode_index, p_encoder_params->pcm_wlength,
-          p_encoder_params->pcm_fmt);
+  log::info("sample_rate: {} channel_mode: {} pcm_wlength: {} pcm_fmt: {}",
+            p_encoder_params->sample_rate, p_encoder_params->channel_mode,
+            p_encoder_params->pcm_wlength, p_encoder_params->pcm_fmt);
 
   // Initialize the encoder.
   // NOTE: MTU in the initialization must include the AVDT media header size.
   int result = ldacBT_init_handle_encode(a2dp_ldac_encoder_cb.ldac_handle,
                                          a2dp_ldac_encoder_cb.TxAaMtuSize + AVDT_MEDIA_HDR_SIZE,
-                                         ldac_eqmid, p_encoder_params->channel_mode,
+                                         LDAC_INITIAL_EQMID, p_encoder_params->channel_mode,
                                          p_encoder_params->pcm_fmt, p_encoder_params->sample_rate);
   if (result != 0) {
     int err_code = ldacBT_get_error_code(a2dp_ldac_encoder_cb.ldac_handle);
@@ -297,6 +278,93 @@ static void a2dp_vendor_ldac_encoder_update(A2dpCodecConfig* a2dp_codec_config,
             "{} block_error = {} error_code = 0x{:x}",
             result, LDACBT_API_ERR(err_code), LDACBT_HANDLE_ERR(err_code),
             LDACBT_BLOCK_ERR(err_code), err_code);
+    return;
+  }
+  a2dp_ldac_apply_bitrate(ldac_bitrate_codec->getLdacBitrate());
+}
+
+btav_a2dp_ldac_rate_family_t a2dp_vendor_ldac_rate_family_of(int sample_rate) {
+  switch (sample_rate) {
+    case 44100:
+    case 88200:
+    case 176400:
+      return btav_a2dp_ldac_rate_family_t::k44_1kHz;
+    default:
+      return btav_a2dp_ldac_rate_family_t::k48kHz;
+  }
+}
+
+// Runs the encoder at the bitrate of the rate family of its stream.
+struct LdacBitrateApplier {
+  btav_a2dp_ldac_rate_family_t rate_family;
+  // The longest frame that fits the link of the stream.
+  std::optional<int> link_max_frame_bytes;
+
+  int fitToLink(int frame_bytes) const {
+    return link_max_frame_bytes ? std::min(frame_bytes, *link_max_frame_bytes) : frame_bytes;
+  }
+
+  void operator()(const btav_a2dp_ldac_adaptive_bitrate_t& adaptive) const {
+    const btav_a2dp_ldac_frame_range_t& set_range = adaptive.frame_range[rate_family];
+    btav_a2dp_ldac_frame_range_t range = {.min_frame_bytes = fitToLink(set_range.min_frame_bytes),
+                                          .max_frame_bytes = fitToLink(set_range.max_frame_bytes)};
+    log::info("adaptive from {} to {} bytes per frame", range.min_frame_bytes,
+              range.max_frame_bytes);
+    if (a2dp_ldac_encoder_cb.has_ldac_abr_handle) {
+      if (ldac_ABR_set_frmlen_range(a2dp_ldac_encoder_cb.ldac_abr_handle, range.min_frame_bytes,
+                                    range.max_frame_bytes) != 0) {
+        log::error("LDAC ABR refuses the frame range, it keeps the one before");
+      }
+      return;
+    }
+    HANDLE_LDAC_ABR ldac_abr_handle = ldac_ABR_get_handle();
+    if (ldac_abr_handle == NULL) {
+      log::error("cannot get an LDAC ABR handle, the frame length stays as it is");
+      return;
+    }
+    if (ldac_ABR_Init(ldac_abr_handle, A2DP_LDAC_ENCODER_INTERVAL_MS, range.min_frame_bytes,
+                      range.max_frame_bytes) != 0) {
+      log::error("LDAC ABR refuses the frame range, the frame length stays as it is");
+      ldac_ABR_free_handle(ldac_abr_handle);
+      return;
+    }
+    a2dp_ldac_encoder_cb.ldac_abr_handle = ldac_abr_handle;
+    a2dp_ldac_encoder_cb.has_ldac_abr_handle = true;
+    a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes = -1;
+    a2dp_ldac_encoder_cb.ldac_abr_adjustments = 0;
+  }
+
+  void operator()(const btav_a2dp_ldac_fixed_bitrate_t& fixed) const {
+    int frame_bytes = fixed.frame_bytes[rate_family];
+    log::info("fixed at {} bytes per frame", frame_bytes);
+    if (a2dp_ldac_encoder_cb.has_ldac_abr_handle) {
+      ldac_ABR_free_handle(a2dp_ldac_encoder_cb.ldac_abr_handle);
+      a2dp_ldac_encoder_cb.ldac_abr_handle = NULL;
+      a2dp_ldac_encoder_cb.has_ldac_abr_handle = false;
+    }
+    if (ldacBT_set_frmlen(a2dp_ldac_encoder_cb.ldac_handle, frame_bytes) != 0) {
+      log::error("cannot set the LDAC frame length: error_code = 0x{:x}",
+                 ldacBT_get_error_code(a2dp_ldac_encoder_cb.ldac_handle));
+    }
+  }
+};
+
+static void a2dp_ldac_apply_bitrate(const btav_a2dp_ldac_bitrate_t& bitrate) {
+  std::visit(LdacBitrateApplier{.rate_family = a2dp_vendor_ldac_rate_family_of(static_cast<int>(
+                                        a2dp_ldac_encoder_cb.ldac_encoder_params.sample_rate)),
+                                .link_max_frame_bytes = a2dp_ldac_max_frame_bytes_of_link(
+                                        a2dp_ldac_encoder_cb.peer_params.peer_mtu)},
+             bitrate);
+}
+
+static void a2dp_ldac_apply_pending_bitrate() {
+  std::optional<btav_a2dp_ldac_bitrate_t> bitrate;
+  {
+    std::lock_guard<std::mutex> lock(shared_state_mutex);
+    bitrate = std::exchange(shared_state.pending_bitrate, std::nullopt);
+  }
+  if (bitrate) {
+    a2dp_ldac_apply_bitrate(*bitrate);
   }
 }
 
@@ -308,6 +376,110 @@ void a2dp_vendor_ldac_encoder_cleanup(void) {
     ldacBT_free_handle(a2dp_ldac_encoder_cb.ldac_handle);
   }
   memset(&a2dp_ldac_encoder_cb, 0, sizeof(a2dp_ldac_encoder_cb));
+  bool had_reading;
+  {
+    std::lock_guard<std::mutex> lock(shared_state_mutex);
+    had_reading = shared_state.reading.has_value();
+    shared_state = {};
+  }
+  if (had_reading) {
+    btif_av_report_source_encoder_bitrate_changed();
+  }
+}
+
+// Gets the longest LDAC frame in bytes that fits a link with the AVDTP MTU |peer_mtu|, or nothing
+// when that link cannot send an LDAC frame.
+static std::optional<int> a2dp_ldac_max_frame_bytes_of_link(uint16_t peer_mtu) {
+  // libldac expects the MTU with the AVDT media header size, as at initialization.
+  int max_frame_bytes =
+          ldacBT_get_max_frmlen_of_mtu(adjust_effective_mtu(peer_mtu) + AVDT_MEDIA_HDR_SIZE);
+  if (max_frame_bytes < 0) {
+    return std::nullopt;
+  }
+  return max_frame_bytes;
+}
+
+btav_a2dp_ldac_frame_range_t a2dp_vendor_ldac_default_adaptive_range() {
+  // The highest frame length is the longest one packet of 2 Mbps EDR carries. The longer ones need
+  // 3 Mbps packets, which Adaptive uses only when the user sets a range that reaches them.
+  return {.min_frame_bytes = LDAC_DEFAULT_ADAPTIVE_MIN_FRAME_BYTES,
+          .max_frame_bytes =
+                  ldacBT_get_max_frmlen_of_mtu(MAX_2MBPS_AVDTP_MTU + AVDT_MEDIA_HDR_SIZE)};
+}
+
+// Gets the bitrate LDAC sends at frames of |frame_bytes| bytes for each rate family, from the
+// lowest sample rate of the family.
+static btav_a2dp_ldac_frame_bitrate_t a2dp_ldac_frame_bitrate(int frame_bytes) {
+  auto bitrate_at = [frame_bytes](int sample_rate) {
+    return btav_a2dp_fixed_bitrate_t{
+            .bits_per_second = ldacBT_get_bitrate_of_frmlen(frame_bytes, sample_rate) * 1000};
+  };
+  return {.frame_bytes = frame_bytes,
+          .bitrate = {.at_44_1_khz = bitrate_at(44100), .at_48_khz = bitrate_at(48000)}};
+}
+
+std::optional<btav_a2dp_ldac_bitrate_scale_t> a2dp_vendor_ldac_bitrate_scale(
+        int channel_mode, std::optional<uint16_t> peer_mtu) {
+  int min_frame_bytes = ldacBT_get_min_frmlen_of_cm(channel_mode);
+  int max_frame_bytes = ldacBT_get_max_frmlen_of_cm(channel_mode);
+  if (min_frame_bytes < 0 || max_frame_bytes < 0) {
+    return std::nullopt;
+  }
+  btav_a2dp_ldac_bitrate_scale_t scale = {
+          .offload_frame_bytes = {.high = ldacBT_get_frmlen_of_eqmid(LDACBT_EQMID_HQ, channel_mode),
+                                  .mid = ldacBT_get_frmlen_of_eqmid(LDACBT_EQMID_SQ, channel_mode),
+                                  .low = ldacBT_get_frmlen_of_eqmid(LDACBT_EQMID_MQ, channel_mode)},
+          .default_adaptive_range = a2dp_vendor_ldac_default_adaptive_range(),
+  };
+  for (int frame_bytes = min_frame_bytes; frame_bytes <= max_frame_bytes; frame_bytes++) {
+    scale.values.push_back(a2dp_ldac_frame_bitrate(frame_bytes));
+  }
+  scale.step_frame_bytes = {scale.offload_frame_bytes.low, scale.offload_frame_bytes.mid,
+                            scale.offload_frame_bytes.high, LDAC_HIGHEST_STEP_FRAME_BYTES};
+  if (peer_mtu) {
+    scale.link_max_frame_bytes = a2dp_ldac_max_frame_bytes_of_link(*peer_mtu);
+  }
+  return scale;
+}
+
+void a2dp_vendor_ldac_encoder_set_bitrate(const A2dpCodecConfig* a2dp_codec_config,
+                                          const btav_a2dp_ldac_bitrate_t& bitrate) {
+  std::lock_guard<std::mutex> lock(shared_state_mutex);
+  if (shared_state.codec_config == a2dp_codec_config) {
+    shared_state.pending_bitrate = bitrate;
+  }
+}
+
+std::optional<btav_a2dp_ldac_encoder_reading_t> a2dp_vendor_ldac_encoder_reading(
+        const A2dpCodecConfig* a2dp_codec_config) {
+  std::lock_guard<std::mutex> lock(shared_state_mutex);
+  if (shared_state.codec_config != a2dp_codec_config) {
+    return std::nullopt;
+  }
+  return shared_state.reading;
+}
+
+// Records the bitrate of the packet the encoder made last, and reports it when it differs from the
+// one before.
+static void a2dp_ldac_record_bitrate() {
+  int kbps = ldacBT_get_bitrate(a2dp_ldac_encoder_cb.ldac_handle);
+  if (kbps == a2dp_ldac_encoder_cb.bitrate_kbps) {
+    return;
+  }
+  a2dp_ldac_encoder_cb.bitrate_kbps = kbps;
+  std::optional<btav_a2dp_ldac_encoder_reading_t> reading;
+  if (kbps >= 0) {
+    int sample_rate = static_cast<int>(a2dp_ldac_encoder_cb.ldac_encoder_params.sample_rate);
+    reading = btav_a2dp_ldac_encoder_reading_t{
+            .bitrate = {.bits_per_second = kbps * 1000},
+            .sample_rate_hz = sample_rate,
+            .rate_family = a2dp_vendor_ldac_rate_family_of(sample_rate)};
+  }
+  {
+    std::lock_guard<std::mutex> lock(shared_state_mutex);
+    shared_state.reading = reading;
+  }
+  btif_av_report_source_encoder_bitrate_changed();
 }
 
 void a2dp_vendor_ldac_feeding_reset(void) {
@@ -342,18 +514,19 @@ void a2dp_vendor_ldac_send_frames(uint64_t timestamp_us) {
     return;
   }
 
+  a2dp_ldac_apply_pending_bitrate();
   for (uint8_t counter = 0; counter < nb_iterations; counter++) {
     if (a2dp_ldac_encoder_cb.has_ldac_abr_handle) {
       int flag_enable = 1;
-      int prev_eqmid = a2dp_ldac_encoder_cb.last_ldac_abr_eqmid;
-      a2dp_ldac_encoder_cb.last_ldac_abr_eqmid =
+      int prev_frame_bytes = a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes;
+      a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes =
               ldac_ABR_Proc(a2dp_ldac_encoder_cb.ldac_handle, a2dp_ldac_encoder_cb.ldac_abr_handle,
                             a2dp_ldac_encoder_cb.TxQueueLength, flag_enable);
-      if (prev_eqmid != a2dp_ldac_encoder_cb.last_ldac_abr_eqmid) {
+      if (prev_frame_bytes != a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes) {
         a2dp_ldac_encoder_cb.ldac_abr_adjustments++;
       }
 #ifdef __ANDROID__
-      ATRACE_INT("LDAC ABR level", a2dp_ldac_encoder_cb.last_ldac_abr_eqmid);
+      ATRACE_INT("LDAC ABR frame length", a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes);
 #endif
     }
     // Transcode frame and enqueue
@@ -482,6 +655,8 @@ static void a2dp_ldac_encode_frames(uint8_t nb_frame) {
        */
       *((uint32_t*)(p_buf + 1)) = a2dp_ldac_encoder_cb.timestamp;
 
+      a2dp_ldac_record_bitrate();
+
       // Timestamp will wrap over to 0 if stream continues on long enough
       // (>25H @ 48KHz). The parameters are promoted to 64bit to ensure that
       // no unsigned overflow is triggered as ubsan is always enabled.
@@ -532,36 +707,13 @@ static bool a2dp_ldac_read_feeding(uint8_t* read_buffer, uint32_t* bytes_read) {
   return true;
 }
 
-static uint16_t adjust_effective_mtu(const tA2DP_ENCODER_INIT_PEER_PARAMS& peer_params) {
+static uint16_t adjust_effective_mtu(uint16_t peer_mtu) {
   uint16_t mtu_size = BT_DEFAULT_BUFFER_SIZE - A2DP_LDAC_OFFSET - sizeof(BT_HDR);
-  if (mtu_size > peer_params.peer_mtu) {
-    mtu_size = peer_params.peer_mtu;
+  if (mtu_size > peer_mtu) {
+    mtu_size = peer_mtu;
   }
   log::debug("original AVDTP MTU size: {}", mtu_size);
   return mtu_size;
-}
-
-static std::string quality_mode_index_to_name(int quality_mode_index) {
-  switch (quality_mode_index) {
-    case A2DP_LDAC_QUALITY_HIGH:
-      return "HIGH";
-    case A2DP_LDAC_QUALITY_MID:
-      return "MID";
-    case A2DP_LDAC_QUALITY_LOW:
-      return "LOW";
-    case A2DP_LDAC_QUALITY_ABR:
-      return "ABR";
-    default:
-      return "Unknown";
-  }
-}
-
-int a2dp_vendor_ldac_running_quality_mode(int64_t codec_specific_1) {
-  if (std::optional<int> quality_mode_index = A2DP_LdacQualityModeOf(codec_specific_1)) {
-    return *quality_mode_index;
-  }
-  return osi_property_get_int32("persist.bluetooth.a2dp_ldac.default_quality_mode",
-                                A2DP_LDAC_QUALITY_ABR);
 }
 
 void a2dp_vendor_ldac_set_transmit_queue_length(size_t transmit_queue_length) {
@@ -570,12 +722,11 @@ void a2dp_vendor_ldac_set_transmit_queue_length(size_t transmit_queue_length) {
 
 void A2dpCodecConfigLdacSource::debug_codec_dump(int fd) {
   a2dp_ldac_encoder_stats_t* stats = &a2dp_ldac_encoder_cb.stats;
-  tA2DP_LDAC_ENCODER_PARAMS* p_encoder_params = &a2dp_ldac_encoder_cb.ldac_encoder_params;
 
   A2dpCodecConfig::debug_codec_dump(fd);
 
-  dprintf(fd, "  LDAC quality mode                                       : %s\n",
-          quality_mode_index_to_name(p_encoder_params->quality_mode_index).c_str());
+  dprintf(fd, "  LDAC frame length (bytes)                               : %d\n",
+          ldacBT_get_frmlen(a2dp_ldac_encoder_cb.ldac_handle));
 
   dprintf(fd, "  LDAC transmission bitrate (Kbps)                        : %d\n",
           ldacBT_get_bitrate(a2dp_ldac_encoder_cb.ldac_handle));
@@ -583,8 +734,8 @@ void A2dpCodecConfigLdacSource::debug_codec_dump(int fd) {
   dprintf(fd, "  LDAC saved transmit queue length                        : %zu\n",
           a2dp_ldac_encoder_cb.TxQueueLength);
   if (a2dp_ldac_encoder_cb.has_ldac_abr_handle) {
-    dprintf(fd, "  LDAC adaptive bit rate encode quality mode index        : %d\n",
-            a2dp_ldac_encoder_cb.last_ldac_abr_eqmid);
+    dprintf(fd, "  LDAC adaptive bit rate frame length (bytes)             : %d\n",
+            a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes);
     dprintf(fd, "  LDAC adaptive bit rate adjustments                      : %zu\n",
             a2dp_ldac_encoder_cb.ldac_abr_adjustments);
   }

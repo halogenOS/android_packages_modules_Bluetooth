@@ -74,7 +74,28 @@ A2dpCodecConfigLdacSource::~A2dpCodecConfigLdacSource() {}
 
 bool A2dpCodecConfigLdacSource::init() { return false; }
 
-btav_a2dp_codec_quality_t A2dpCodecConfigLdacSource::getQuality() const { return {}; }
+A2dpLdacBitrateCodec* A2dpCodecConfigLdacSource::getLdacBitrateCodec() { return nullptr; }
+
+void A2dpCodecConfigLdacSource::setLdacBitrate(const btav_a2dp_ldac_bitrate_t& bitrate) {}
+
+btav_a2dp_ldac_bitrate_t A2dpCodecConfigLdacSource::getLdacBitrate() const { return {}; }
+
+btav_a2dp_ldac_bitrate_t A2dpCodecConfigLdacSource::getLdacBitrateForNewSession() { return {}; }
+
+std::optional<btav_a2dp_ldac_bitrate_scale_t> A2dpCodecConfigLdacSource::getLdacBitrateScale(
+        std::optional<uint16_t> peer_mtu) const {
+  return std::nullopt;
+}
+
+std::optional<btav_a2dp_ldac_encoder_reading_t> A2dpCodecConfigLdacSource::getEncoderReading()
+        const {
+  return std::nullopt;
+}
+
+std::optional<btav_a2dp_ldac_offload_reading_t> A2dpCodecConfigLdacSource::getOffloadReading()
+        const {
+  return std::nullopt;
+}
 
 bool A2dpCodecConfigLdacSource::useRtpHeaderMarkerBit() const { return false; }
 

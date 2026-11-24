@@ -30,6 +30,7 @@
 
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -37,7 +38,6 @@
 #include "internal_include/bt_trace.h"
 #include "stack/include/a2dp_api.h"
 #include "stack/include/a2dp_codec_api.h"
-#include "stack/include/a2dp_codec_quality.h"
 #include "stack/include/a2dp_constants.h"
 #include "stack/include/a2dp_vendor_ldac_constants.h"
 #include "stack/include/a2dp_vendor_ldac_encoder.h"
@@ -317,20 +317,11 @@ static int ldacQualityModeBitRate(int64_t quality_mode_index, int samplerate) {
   return 0;
 }
 
+// The bitrate of hardware offload, which the HAL encodes at.
 int A2dpCodecConfigLdacBase::getTrackBitRate() const {
-  return ldacQualityModeBitRate(
-          a2dp_vendor_ldac_running_quality_mode(codec_config_.codec_specific_1),
-          A2DP_GetTrackSampleRate(ota_codec_config_.data()));
-}
-
-// Gets the bitrate of the LDAC quality level with quality mode |quality_mode_index| at
-// |samplerate|.
-static btav_a2dp_quality_bitrate_t ldacQualityLevelBitrate(int quality_mode_index, int samplerate) {
-  if (quality_mode_index == A2DP_LDAC_QUALITY_ABR) {
-    return btav_a2dp_adaptive_bitrate_t{};
-  }
-  return btav_a2dp_fixed_bitrate_t{.bits_per_second =
-                                           ldacQualityModeBitRate(quality_mode_index, samplerate)};
+  std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
+  return ldacQualityModeBitRate(A2DP_LdacOffloadQualityMode(ldac_bitrate_),
+                                A2DP_GetTrackSampleRate(ota_codec_config_.data()));
 }
 
 int A2DP_VendorGetTrackSampleRateLdac(const uint8_t* p_codec_info) {
@@ -540,6 +531,10 @@ bool A2DP_VendorInitCodecConfigLdac(AvdtpSepConfig* p_cfg) {
 
 A2dpCodecConfigLdacSource::A2dpCodecConfigLdacSource(btav_a2dp_codec_priority_t codec_priority)
     : A2dpCodecConfigLdacBase(BTAV_A2DP_CODEC_INDEX_SOURCE_LDAC, "LDAC", codec_priority, true) {
+  btav_a2dp_ldac_frame_range_t default_range = a2dp_vendor_ldac_default_adaptive_range();
+  ldac_bitrate_ = btav_a2dp_ldac_adaptive_bitrate_t{
+          .frame_range = {.at_44_1_khz = default_range, .at_48_khz = default_range}};
+
   // Compute the local capability
   if (a2dp_ldac_source_caps.sampleRate & A2DP_LDAC_SAMPLING_FREQ_44100) {
     codec_local_capability_.sample_rate |= BTAV_A2DP_CODEC_SAMPLE_RATE_44100;
@@ -583,21 +578,48 @@ bool A2dpCodecConfigLdacSource::init() {
   return true;
 }
 
-static constexpr int64_t kLdacQualityModes[] = {A2DP_LDAC_QUALITY_HIGH, A2DP_LDAC_QUALITY_MID,
-                                                A2DP_LDAC_QUALITY_LOW, A2DP_LDAC_QUALITY_ABR};
+A2dpLdacBitrateCodec* A2dpCodecConfigLdacSource::getLdacBitrateCodec() { return this; }
 
-btav_a2dp_codec_quality_t A2dpCodecConfigLdacSource::getQuality() const {
+void A2dpCodecConfigLdacSource::setLdacBitrate(const btav_a2dp_ldac_bitrate_t& bitrate) {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
-  int samplerate = A2DP_GetTrackSampleRate(ota_codec_config_.data());
-  return A2DP_BuildCodecQuality(
-          kLdacQualityModes, a2dp_vendor_ldac_running_quality_mode(codec_config_.codec_specific_1),
-          [samplerate](int64_t quality_mode) {
-            int quality_mode_index = static_cast<int>(quality_mode);
-            return btav_a2dp_codec_quality_level_t{
-                    .quality_mode = quality_mode,
-                    .codec_specific_1 = A2DP_LdacCodecSpecific1OfQualityMode(quality_mode_index),
-                    .bitrate = ldacQualityLevelBitrate(quality_mode_index, samplerate)};
-          });
+  ldac_bitrate_ = bitrate;
+  a2dp_vendor_ldac_encoder_set_bitrate(this, bitrate);
+}
+
+btav_a2dp_ldac_bitrate_t A2dpCodecConfigLdacSource::getLdacBitrate() const {
+  std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
+  return ldac_bitrate_;
+}
+
+btav_a2dp_ldac_bitrate_t A2dpCodecConfigLdacSource::getLdacBitrateForNewSession() {
+  std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
+  session_ldac_bitrate_ = ldac_bitrate_;
+  return ldac_bitrate_;
+}
+
+std::optional<btav_a2dp_ldac_bitrate_scale_t> A2dpCodecConfigLdacSource::getLdacBitrateScale(
+        std::optional<uint16_t> peer_mtu) const {
+  std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
+  return a2dp_vendor_ldac_bitrate_scale(A2DP_VendorGetChannelModeCodeLdac(ota_codec_config_.data()),
+                                        peer_mtu);
+}
+
+std::optional<btav_a2dp_ldac_encoder_reading_t> A2dpCodecConfigLdacSource::getEncoderReading()
+        const {
+  return a2dp_vendor_ldac_encoder_reading(this);
+}
+
+std::optional<btav_a2dp_ldac_offload_reading_t> A2dpCodecConfigLdacSource::getOffloadReading()
+        const {
+  std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
+  if (!session_ldac_bitrate_) {
+    return std::nullopt;
+  }
+  int sample_rate = A2DP_GetTrackSampleRate(ota_codec_config_.data());
+  return btav_a2dp_ldac_offload_reading_t{
+          .sample_rate_hz = sample_rate,
+          .rate_family = a2dp_vendor_ldac_rate_family_of(sample_rate),
+          .offload_level = A2DP_LdacOffloadLevel(*session_ldac_bitrate_)};
 }
 
 bool A2dpCodecConfigLdacSource::useRtpHeaderMarkerBit() const { return false; }

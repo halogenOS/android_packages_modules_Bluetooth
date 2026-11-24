@@ -52,6 +52,7 @@ class A2dpNativeCallback(adapterService: AdapterService, private val a2dpService
         newCodecConfig: BluetoothCodecConfig,
         qualityLevels: Array<CodecQualityLevel>,
         currentQualityMode: Long?,
+        ldacBitrateScale: ReportedLdacBitrateScale?,
         codecsLocalCapabilities: Array<BluetoothCodecConfig>,
         codecsSelectableCapabilities: Array<BluetoothCodecConfig>,
     ) {
@@ -65,12 +66,17 @@ class A2dpNativeCallback(adapterService: AdapterService, private val a2dpService
                 ),
                 qualityLevels.toList(),
                 currentQualityMode,
+                ldacBitrateScale,
             ),
         )
     }
 
     fun onAudioDelayReported(address: ByteArray, audioDelay: Int) {
         a2dpService.onAudioDelayReportedFromNative(getDevice(address), audioDelay)
+    }
+
+    fun onEncoderBitrateChanged() {
+        a2dpService.onEncoderBitrateChangedFromNative()
     }
 
     @VisibleForTesting

@@ -844,7 +844,7 @@ public class A2dpCodecConfigTest {
     /** Reports {@code codecStatus} for mDevice, which ends the wait of a request sent before. */
     private void reportCodecStatus(BluetoothCodecStatus codecStatus) {
         mA2dpCodecConfig.onCodecStatusReported(
-                mDevice, null, new CodecStatusReport(codecStatus, List.of(), null));
+                mDevice, null, new CodecStatusReport(codecStatus, List.of(), null, null));
     }
 
     private static BluetoothCodecStatus buildCodecStatus(BluetoothCodecConfig codecConfig) {

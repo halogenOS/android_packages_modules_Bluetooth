@@ -74,6 +74,12 @@ typedef bool (*btav_mandatory_codec_preferred_callback)(const RawAddress& bd_add
  */
 typedef void (*btav_audio_delay_reported_callback)(const RawAddress& bd_addr, int delay);
 
+/** Callback for a change of the bitrate the software encoder runs at, which
+ *  btif_av_source_get_ldac_encoder_bitrate reads.
+ *  Used only for the A2DP Source interface.
+ */
+typedef void (*btav_encoder_bitrate_changed_callback)();
+
 /** BT-AV A2DP Source callback structure. */
 typedef struct {
   /** set to sizeof(btav_source_callbacks_t) */
@@ -83,6 +89,7 @@ typedef struct {
   btav_audio_source_config_callback audio_config_cb;
   btav_mandatory_codec_preferred_callback mandatory_codec_preferred_cb;
   btav_audio_delay_reported_callback audio_delay_reported_cb;
+  btav_encoder_bitrate_changed_callback encoder_bitrate_changed_cb;
 } btav_source_callbacks_t;
 
 /** BT-AV A2DP Sink callback structure. */
@@ -111,6 +118,20 @@ BtStatus btif_av_source_set_codec_config_preference(
 void btif_av_source_set_offloading_preference(
         std::vector<btav_a2dp_codec_config_t> offloading_preference);
 void btif_av_source_set_low_latency_codec(bool is_low_latency);
+// Sets the LDAC bitrate of the peer at |peer_address|. Returns false when the peer has no LDAC
+// codec.
+bool btif_av_source_set_ldac_bitrate(const RawAddress& peer_address,
+                                     const btav_a2dp_ldac_bitrate_t& bitrate);
+// Gets the bitrate the LDAC software encoder runs at for the peer at |peer_address|, read from the
+// encoder, or why the reading is unavailable.
+btav_a2dp_ldac_encoder_bitrate_t btif_av_source_get_ldac_encoder_bitrate(
+        const RawAddress& peer_address);
+// Gets the LDAC bitrate hardware offload encodes at for the peer at |peer_address|, or why the
+// reading is unavailable.
+btav_a2dp_ldac_offload_bitrate_t btif_av_source_get_ldac_offload_bitrate(
+        const RawAddress& peer_address);
+// Tells the A2DP source callbacks that the bitrate the software encoder runs at changed.
+void btif_av_report_source_encoder_bitrate_changed();
 void btif_av_source_cleanup();
 
 /* Interface methods for the A2DP sink stack. */

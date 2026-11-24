@@ -982,6 +982,13 @@ bool BtaAvCo::ReportSourceCodecState(BtaAvCoPeer* p_peer) {
             p_peer->addr);
     return false;
   }
+  A2dpCodecConfig* current_codec = codecs->getCurrentCodecConfig();
+  A2dpLdacBitrateCodec* ldac_bitrate_codec =
+          current_codec == nullptr ? nullptr : current_codec->getLdacBitrateCodec();
+  if (ldac_bitrate_codec != nullptr) {
+    quality.ldac_bitrate_scale = ldac_bitrate_codec->getLdacBitrateScale(
+            p_peer->opened ? std::optional<uint16_t>(p_peer->mtu) : std::nullopt);
+  }
   log::info("peer {} codec_config={}", p_peer->addr, codec_config.ToString());
   btif_av_report_source_codec_state(p_peer->addr, codec_config, quality, codecs_local_capabilities,
                                     codecs_selectable_capabilities);
@@ -1423,6 +1430,60 @@ A2dpCodecConfig* bta_av_get_a2dp_current_codec(void) {
 
 A2dpCodecConfig* bta_av_get_a2dp_peer_current_codec(const RawAddress& peer_address) {
   return bta_av_co_cb.GetPeerCurrentCodec(peer_address);
+}
+
+// Gets the LDAC bitrate part of the source codecs of the peer at |peer_address|, or nullptr when
+// the peer is unknown or has no LDAC codec. The caller holds the codec lock while it uses the part.
+static A2dpLdacBitrateCodec* FindPeerLdacBitrateCodec(const RawAddress& peer_address) {
+  BtaAvCoPeer* peer = bta_av_co_cb.peer_cache_->FindPeer(peer_address);
+  if (peer == nullptr || peer->GetCodecs() == nullptr) {
+    return nullptr;
+  }
+  for (A2dpCodecConfig* codec : peer->GetCodecs()->orderedSourceCodecs()) {
+    if (A2dpLdacBitrateCodec* ldac_bitrate_codec = codec->getLdacBitrateCodec()) {
+      return ldac_bitrate_codec;
+    }
+  }
+  return nullptr;
+}
+
+bool bta_av_co_set_ldac_bitrate(const RawAddress& peer_address,
+                                const btav_a2dp_ldac_bitrate_t& bitrate) {
+  std::lock_guard<std::recursive_mutex> lock(bta_av_co_cb.peer_cache_->codec_lock_);
+  A2dpLdacBitrateCodec* ldac_bitrate_codec = FindPeerLdacBitrateCodec(peer_address);
+  if (ldac_bitrate_codec == nullptr) {
+    return false;
+  }
+  ldac_bitrate_codec->setLdacBitrate(bitrate);
+  return true;
+}
+
+btav_a2dp_ldac_encoder_bitrate_t bta_av_co_get_ldac_encoder_bitrate(
+        const RawAddress& peer_address) {
+  std::lock_guard<std::recursive_mutex> lock(bta_av_co_cb.peer_cache_->codec_lock_);
+  const A2dpLdacBitrateCodec* ldac_bitrate_codec = FindPeerLdacBitrateCodec(peer_address);
+  if (ldac_bitrate_codec == nullptr) {
+    return btav_a2dp_ldac_reading_unavailable_t::kUnsupportedByCodec;
+  }
+  std::optional<btav_a2dp_ldac_encoder_reading_t> reading = ldac_bitrate_codec->getEncoderReading();
+  if (!reading) {
+    return btav_a2dp_ldac_reading_unavailable_t::kNoPacketSent;
+  }
+  return *reading;
+}
+
+btav_a2dp_ldac_offload_bitrate_t bta_av_co_get_ldac_offload_bitrate(
+        const RawAddress& peer_address) {
+  std::lock_guard<std::recursive_mutex> lock(bta_av_co_cb.peer_cache_->codec_lock_);
+  const A2dpLdacBitrateCodec* ldac_bitrate_codec = FindPeerLdacBitrateCodec(peer_address);
+  if (ldac_bitrate_codec == nullptr) {
+    return btav_a2dp_ldac_reading_unavailable_t::kUnsupportedByCodec;
+  }
+  std::optional<btav_a2dp_ldac_offload_reading_t> reading = ldac_bitrate_codec->getOffloadReading();
+  if (!reading) {
+    return btav_a2dp_ldac_reading_unavailable_t::kNoPacketSent;
+  }
+  return *reading;
 }
 
 bool bta_av_co_audio_init(btav_a2dp_codec_index_t codec_index, AvdtpSepConfig* p_cfg) {

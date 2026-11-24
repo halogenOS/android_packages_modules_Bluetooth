@@ -452,23 +452,11 @@ bool A2dpLdacToHalConfig(const ahal_codec_configuration& config, CodecConfigurat
       ldac_config.channelMode = LdacChannelMode::UNKNOWN;
       return false;
   }
-  int ldac_quality = A2DP_LDAC_QUALITY_ABR_OFFLOAD;
-  if (config.codec_config.codec_specific_1 != 0) {
-    switch (config.codec_config.codec_specific_1 % 10) {
-      case 0:
-        ldac_quality = A2DP_LDAC_QUALITY_HIGH;
-        break;
-      case 1:
-        ldac_quality = A2DP_LDAC_QUALITY_MID;
-        break;
-      case 2:
-        ldac_quality = A2DP_LDAC_QUALITY_LOW;
-        break;
-      default:
-        ldac_quality = A2DP_LDAC_QUALITY_ABR_OFFLOAD;
-        break;
-    }
+  if (!config.ldac_bitrate) {
+    log::error("LDAC config without the LDAC bitrate of the peer");
+    return false;
   }
+  int ldac_quality = A2DP_LdacOffloadQualityMode(*config.ldac_bitrate);
   switch (ldac_quality) {
     case A2DP_LDAC_QUALITY_HIGH:
       ldac_config.qualityIndex = LdacQualityIndex::HIGH;

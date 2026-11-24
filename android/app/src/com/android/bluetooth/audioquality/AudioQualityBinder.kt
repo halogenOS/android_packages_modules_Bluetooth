@@ -24,6 +24,7 @@ import com.android.bluetooth.audioquality.aidl.AudioQualityLevel
 import com.android.bluetooth.audioquality.aidl.IAudioQuality
 import com.android.bluetooth.audioquality.aidl.IAudioQualityFlow
 import com.android.bluetooth.audioquality.aidl.IPcmFormatRequestCallback
+import com.android.bluetooth.audioquality.aidl.LdacBitrate
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "AudioQualityBinder"
@@ -124,6 +125,14 @@ internal class AudioQualityBinder(private val context: Context) : IAudioQuality.
     ): Int = callIfAllowed(source, "setLevel") { setLevel(device, level).toStatusCode() }
 
     @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
+    override fun setLdacBitrate(
+        device: BluetoothDevice,
+        bitrate: LdacBitrate,
+        source: AttributionSource,
+    ): Int =
+        callIfAllowed(source, "setLdacBitrate") { setLdacBitrate(device, bitrate).toStatusCode() }
+
+    @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
     override fun setCodecOffloaded(
         codecType: BluetoothCodecType,
         offloaded: Boolean,
@@ -180,6 +189,14 @@ private fun SetLevelResult.toStatusCode(): Int =
                     BluetoothStatusCodes.ERROR_REMOTE_OPERATION_NOT_SUPPORTED
                 CodecConfigRequestResult.REJECTED_BY_STACK -> BluetoothStatusCodes.ERROR_UNKNOWN
             }
+    }
+
+private fun SetLdacBitrateResult.toStatusCode(): Int =
+    when (this) {
+        SetLdacBitrateResult.APPLIED -> BluetoothStatusCodes.SUCCESS
+        SetLdacBitrateResult.STORED_NOT_APPLIED,
+        SetLdacBitrateResult.NOT_USING_LDAC -> BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED
+        SetLdacBitrateResult.OUTSIDE_SCALE -> BluetoothStatusCodes.ERROR_BAD_PARAMETERS
     }
 
 private fun PcmFormatRequestResult.toStatusCode(): Int =

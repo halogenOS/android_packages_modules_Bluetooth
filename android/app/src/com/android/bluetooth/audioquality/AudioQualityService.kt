@@ -19,10 +19,13 @@ import com.android.bluetooth.a2dp.CodecConfigRequestResult
 import com.android.bluetooth.a2dp.CodecQualityLevel
 import com.android.bluetooth.a2dp.CodecStatusListener
 import com.android.bluetooth.a2dp.CodecStatusReport
+import com.android.bluetooth.a2dp.ReportedLdacBitrateScale
 import com.android.bluetooth.audioquality.aidl.A2dpHardwareOffload
 import com.android.bluetooth.audioquality.aidl.AudioQuality
 import com.android.bluetooth.audioquality.aidl.AudioQualityLevel
 import com.android.bluetooth.audioquality.aidl.AudioQualityLevel.Bitrate
+import com.android.bluetooth.audioquality.aidl.LdacBitrate
+import com.android.bluetooth.audioquality.aidl.LdacQuality
 import com.android.bluetooth.audioquality.aidl.OffloadableCodec
 import com.android.bluetooth.btservice.AdapterService
 import com.android.bluetooth.storage.BluetoothStorageManager
@@ -54,6 +57,24 @@ sealed interface PcmFormatRequestResult {
     data class Requested(val outcome: CodecConfigRequestResult) : PcmFormatRequestResult
 }
 
+/** Outcome of [AudioQualityService.setLdacBitrate]. */
+enum class SetLdacBitrateResult {
+    /** The bitrate is stored for the headset, and the native stack runs the headset at it. */
+    APPLIED,
+
+    /**
+     * The bitrate is stored for the headset, and the native stack does not have an LDAC codec for
+     * the headset to apply it to.
+     */
+    STORED_NOT_APPLIED,
+
+    /** The headset does not use LDAC, so the scale to check the bitrate against is unknown. */
+    NOT_USING_LDAC,
+
+    /** A frame length of the bitrate lies outside the frame lengths LDAC encodes. */
+    OUTSIDE_SCALE,
+}
+
 /** Outcome of [AudioQualityService.setCodecOffloaded]. */
 enum class SetCodecOffloadedResult {
     /**
@@ -70,11 +91,12 @@ enum class SetCodecOffloadedResult {
 }
 
 /**
- * Lists and sets the quality levels of the A2DP codec each headset uses. It stores the level set
- * for a headset by its encoder mode, per codec, requests it again after every connection and codec
- * change, and emits the quality for each headset on every change, through the flow for that headset
- * in [AudioQualityBinder]. It also sets, for every headset, which codecs the phone encodes in
- * hardware offload.
+ * Lists and sets the quality levels of the A2DP codec each headset uses, and the LDAC bitrate of
+ * each headset. It stores the level set for a headset by its encoder mode, per codec, and the LDAC
+ * bitrate of the headset, requests them again after every connection and codec change, and emits
+ * the quality for each headset on every change, through the flow for that headset in
+ * [AudioQualityBinder]. It also sets, for every headset, which codecs the phone encodes in hardware
+ * offload.
  */
 class AudioQualityService(
     private val adapterService: AdapterService,
@@ -113,7 +135,35 @@ class AudioQualityService(
     /** Gets the quality of the codec [device] uses, or null without an A2DP codec status. */
     fun getQuality(device: BluetoothDevice): AudioQuality? {
         val a2dp = adapterService.a2dpService.getOrNull() ?: return null
-        return a2dp.getCodecStatusReport(device)?.let { readAudioQuality(a2dp, it) }
+        return a2dp.getCodecStatusReport(device)?.let { readAudioQuality(a2dp, device, it) }
+    }
+
+    /**
+     * Stores [bitrate] as the LDAC bitrate for [device] and sets it in the native stack, while
+     * [device] uses LDAC and LDAC encodes every frame length of [bitrate].
+     */
+    fun setLdacBitrate(device: BluetoothDevice, bitrate: LdacBitrate): SetLdacBitrateResult {
+        val a2dp =
+            adapterService.a2dpService.getOrNull() ?: return SetLdacBitrateResult.NOT_USING_LDAC
+        val report = a2dp.getCodecStatusReport(device) ?: return SetLdacBitrateResult.NOT_USING_LDAC
+        val scale = report.ldacBitrateScale ?: return SetLdacBitrateResult.NOT_USING_LDAC
+        if (!bitrate.isEncodedIn(scale)) {
+            return SetLdacBitrateResult.OUTSIDE_SCALE
+        }
+        storage.setLdacBitrate(device, bitrate.toSettings())
+        val result =
+            if (applyStoredLdacBitrate(a2dp, device, scale)) {
+                SetLdacBitrateResult.APPLIED
+            } else {
+                SetLdacBitrateResult.STORED_NOT_APPLIED
+            }
+        binder?.publish(device, readAudioQuality(a2dp, device, report))
+        return result
+    }
+
+    /** Emits the quality of each headset, whose reading of the encoder bitrate can be new. */
+    fun onEncoderBitrateChanged() {
+        binder?.publishEach(::getQuality)
     }
 
     /**
@@ -184,13 +234,20 @@ class AudioQualityService(
         // before the selectable codecs include the mandatory codec. So the stored level is
         // requested on connection, when the selectable codecs change, and for a newly negotiated
         // codec.
-        if (previous == null || current.isRenegotiatedSince(previous)) {
+        val renegotiated = previous == null || current.isRenegotiatedSince(previous)
+        if (renegotiated) {
             requestChosenLevel(device, current)
         }
-        binder?.publish(
-            device,
-            adapterService.a2dpService.getOrNull()?.let { readAudioQuality(it, current) },
-        )
+        val a2dp = adapterService.a2dpService.getOrNull()
+        val ldacBitrateScale = current.ldacBitrateScale
+        if (
+            a2dp != null &&
+                ldacBitrateScale != null &&
+                (renegotiated || previous?.ldacBitrateScale == null)
+        ) {
+            applyStoredLdacBitrate(a2dp, device, ldacBitrateScale)
+        }
+        binder?.publish(device, a2dp?.let { readAudioQuality(it, device, current) })
     }
 
     override fun onDisconnected(device: BluetoothDevice) {
@@ -210,14 +267,63 @@ class AudioQualityService(
         )
     }
 
-    /** The audio quality shown by [report] from [a2dp], or null without a codec type. */
-    private fun readAudioQuality(a2dp: A2dpService, report: CodecStatusReport): AudioQuality? {
+    /**
+     * Sets the LDAC bitrate stored for [device] in the native stack.
+     *
+     * @return false when the native stack does not have an LDAC codec for [device]
+     */
+    private fun applyStoredLdacBitrate(
+        a2dp: A2dpService,
+        device: BluetoothDevice,
+        scale: ReportedLdacBitrateScale,
+    ): Boolean =
+        a2dp.sendLdacBitrate(device, readLdacBitrate(device, scale), scale).also { applied ->
+            if (!applied) {
+                Log.w(
+                    TAG,
+                    "applyStoredLdacBitrate: the native stack does not have an LDAC codec for " +
+                        "$device",
+                )
+            }
+        }
+
+    private fun readLdacBitrate(
+        device: BluetoothDevice,
+        scale: ReportedLdacBitrateScale,
+    ): LdacBitrate =
+        storage.getLdacBitrate(device)?.toLdacBitrate(scale) ?: scale.defaultLdacBitrate
+
+    /**
+     * The audio quality of [device] shown by [report] from [a2dp], or null without a codec type.
+     */
+    private fun readAudioQuality(
+        a2dp: A2dpService,
+        device: BluetoothDevice,
+        report: CodecStatusReport,
+    ): AudioQuality? {
         val codecType = report.codecType ?: return null
+        val hardwareOffload = readHardwareOffload(a2dp)
         return AudioQuality(
             codecType,
             report.qualityLevels.map { it.level }.sortedWith(levelOrder),
             report.currentQualityMode?.let(report::findLevel)?.level,
-            readHardwareOffload(a2dp),
+            hardwareOffload,
+            report.ldacBitrateScale?.let { reportedScale ->
+                val encodedInHardware = hardwareOffload.encodesInHardware(codecType)
+                reportedScale.toScale(encodedInHardware)?.let { scale ->
+                    LdacQuality(
+                        bitrate = readLdacBitrate(device, reportedScale),
+                        scale = scale,
+                        encodedInHardware = encodedInHardware,
+                        encoderBitrate =
+                            if (encodedInHardware) {
+                                a2dp.getLdacOffloadBitrate(device)
+                            } else {
+                                a2dp.getLdacEncoderBitrate(device)
+                            },
+                    )
+                }
+            },
         )
     }
 
@@ -239,6 +345,11 @@ class AudioQualityService(
 
 private val CodecStatusReport.codecType: BluetoothCodecType?
     get() = codecStatus.codecConfig?.extendedCodecType
+
+/** Whether the phone encodes [codecType] in hardware offload. */
+private fun A2dpHardwareOffload.encodesInHardware(codecType: BluetoothCodecType): Boolean =
+    this is A2dpHardwareOffload.Enabled &&
+        codecs.any { it.codecType == codecType && it.isOffloaded }
 
 private fun CodecStatusReport.findLevel(qualityMode: Long): CodecQualityLevel? =
     qualityLevels.find { it.level.qualityMode == qualityMode }

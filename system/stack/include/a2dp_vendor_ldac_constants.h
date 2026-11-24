@@ -21,28 +21,42 @@
 #ifndef A2DP_VENDOR_LDAC_CONSTANTS_H
 #define A2DP_VENDOR_LDAC_CONSTANTS_H
 
-#include <cstdint>
 #include <optional>
+#include <variant>
+
+#include "hardware/bt_av.h"
 
 // LDAC Quality Mode Index
 #define A2DP_LDAC_QUALITY_HIGH 0  // Equal to LDACBT_EQMID_HQ 990kbps
 #define A2DP_LDAC_QUALITY_MID 1   // Equal to LDACBT_EQMID_SQ 660kbps
 #define A2DP_LDAC_QUALITY_LOW 2   // Equal to LDACBT_EQMID_MQ 330kbps
-#define A2DP_LDAC_QUALITY_ABR 3   // ABR mode, range: 990,660,492,396,330(kbps)
 // ABR mode in offload, range: 990,660,492,396,330(kbps)
 #define A2DP_LDAC_QUALITY_ABR_OFFLOAD 0x7F
 
-// LDAC reads the quality mode index from codec specific value 1 modulo 10, and 0 as no choice. A
-// chosen mode is sent as 1000 plus its index, as the LDAC developer option sends it.
-inline constexpr int64_t A2DP_LdacCodecSpecific1OfQualityMode(int quality_mode_index) {
-  return 1000 + quality_mode_index;
-}
-
-inline constexpr std::optional<int> A2DP_LdacQualityModeOf(int64_t codec_specific_1) {
-  if (codec_specific_1 == 0) {
+// Gets the level LDAC hardware offload runs at for |bitrate|, or nothing for its adaptive mode.
+inline std::optional<btav_a2dp_ldac_offload_level_t> A2DP_LdacOffloadLevel(
+        const btav_a2dp_ldac_bitrate_t& bitrate) {
+  const auto* fixed = std::get_if<btav_a2dp_ldac_fixed_bitrate_t>(&bitrate);
+  if (fixed == nullptr) {
     return std::nullopt;
   }
-  return static_cast<int>(codec_specific_1 % 10);
+  return fixed->offload_level;
+}
+
+// Gets the quality mode index LDAC hardware offload runs at for |bitrate|.
+inline int A2DP_LdacOffloadQualityMode(const btav_a2dp_ldac_bitrate_t& bitrate) {
+  std::optional<btav_a2dp_ldac_offload_level_t> offload_level = A2DP_LdacOffloadLevel(bitrate);
+  if (!offload_level) {
+    return A2DP_LDAC_QUALITY_ABR_OFFLOAD;
+  }
+  switch (*offload_level) {
+    case btav_a2dp_ldac_offload_level_t::kHigh:
+      return A2DP_LDAC_QUALITY_HIGH;
+    case btav_a2dp_ldac_offload_level_t::kMid:
+      return A2DP_LDAC_QUALITY_MID;
+    case btav_a2dp_ldac_offload_level_t::kLow:
+      return A2DP_LDAC_QUALITY_LOW;
+  }
 }
 
 // Length of the LDAC Media Payload header

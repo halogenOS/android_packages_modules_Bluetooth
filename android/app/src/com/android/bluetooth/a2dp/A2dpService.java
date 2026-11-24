@@ -56,6 +56,11 @@ import android.util.Log;
 
 import com.android.bluetooth.BluetoothStatsLog;
 import com.android.bluetooth.Util;
+import com.android.bluetooth.audioquality.aidl.EncoderBitrateReading;
+import com.android.bluetooth.audioquality.aidl.LdacFrameLength;
+import com.android.bluetooth.audioquality.aidl.LdacFrameRange;
+import com.android.bluetooth.audioquality.aidl.LdacOffloadLevel;
+import com.android.bluetooth.audioquality.aidl.LdacPerRateFamily;
 import com.android.bluetooth.btservice.ActiveDeviceManager;
 import com.android.bluetooth.btservice.AdapterService;
 import com.android.bluetooth.btservice.InteropUtil;
@@ -100,6 +105,7 @@ public class A2dpService extends ConnectableProfile {
     private final ConcurrentMap<BluetoothDevice, A2dpStateMachine> mStateMachines =
             new ConcurrentHashMap<>();
     private final List<CodecStatusListener> mCodecStatusListeners = new CopyOnWriteArrayList<>();
+    private final List<Runnable> mEncoderBitrateListeners = new CopyOnWriteArrayList<>();
 
     // Protect setActiveDevice()/removeActiveDevice() so all invoked is handled sequentially
     private final Object mActiveSwitchingGuard = new Object();
@@ -759,6 +765,59 @@ public class A2dpService extends ConnectableProfile {
             return CodecConfigRequestResult.NOT_CONNECTED;
         }
         return mA2dpCodecConfig.requestPcmFormat(device, codecStatus, format, onDone);
+    }
+
+    /**
+     * Sets the LDAC bitrate of the connection to the device to Adaptive within {@code frameRange}.
+     * A software encoder that runs for the device applies it from its next packet.
+     *
+     * @return false when the native stack has no LDAC codec for the device
+     */
+    public boolean setLdacAdaptiveBitrate(
+            BluetoothDevice device, LdacPerRateFamily<LdacFrameRange> frameRange) {
+        return mNativeInterface.setLdacAdaptiveBitrate(device, frameRange);
+    }
+
+    /**
+     * Sets the LDAC bitrate of the connection to the device to {@code frameLength} in the software
+     * encoder, which applies it from its next packet, and to {@code offloadLevel} in hardware
+     * offload.
+     *
+     * @return false when the native stack has no LDAC codec for the device
+     */
+    public boolean setLdacFixedBitrate(
+            BluetoothDevice device,
+            LdacPerRateFamily<LdacFrameLength> frameLength,
+            LdacOffloadLevel offloadLevel) {
+        return mNativeInterface.setLdacFixedBitrate(device, frameLength, offloadLevel);
+    }
+
+    /**
+     * Gets the bitrate the LDAC software encoder runs at for the device, read from the encoder, or
+     * why the reading is unavailable.
+     */
+    public EncoderBitrateReading getLdacEncoderBitrate(BluetoothDevice device) {
+        return mNativeInterface.getLdacEncoderBitrate(device);
+    }
+
+    /**
+     * Gets the LDAC bitrate hardware offload encodes at for the device, or why the reading is
+     * unavailable.
+     */
+    public EncoderBitrateReading getLdacOffloadBitrate(BluetoothDevice device) {
+        return mNativeInterface.getLdacOffloadBitrate(device);
+    }
+
+    /**
+     * Registers a listener that runs each time the bitrate {@link #getLdacEncoderBitrate} reads
+     * changes.
+     */
+    public void registerEncoderBitrateListener(Runnable listener) {
+        mEncoderBitrateListeners.add(requireNonNull(listener));
+    }
+
+    void onEncoderBitrateChangedFromNative() {
+        mEncoderBitrateListeners.forEach(Runnable::run);
     }
 
     /** Returns the object that stores which codecs are encoded in hardware offload. */

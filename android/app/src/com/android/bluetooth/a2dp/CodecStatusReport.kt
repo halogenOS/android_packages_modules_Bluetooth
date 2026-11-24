@@ -6,6 +6,10 @@
 package com.android.bluetooth.a2dp
 
 import android.bluetooth.BluetoothCodecStatus
+import com.android.bluetooth.audioquality.aidl.LdacFrameBitrates
+import com.android.bluetooth.audioquality.aidl.LdacFrameLength
+import com.android.bluetooth.audioquality.aidl.LdacFrameRange
+import com.android.bluetooth.audioquality.aidl.LdacOffloadFrameLengths
 
 /**
  * Codec status of an A2DP connection reported by the native stack, with the quality levels of the
@@ -13,9 +17,65 @@ import android.bluetooth.BluetoothCodecStatus
  *
  * @property currentQualityMode encoder mode of the level the codec runs at, or null while the codec
  *   runs at a setting selected by none of its levels
+ * @property ldacBitrateScale what the LDAC bitrate can be set to, while the codec is LDAC
  */
 data class CodecStatusReport(
     val codecStatus: BluetoothCodecStatus,
     val qualityLevels: List<CodecQualityLevel>,
     val currentQualityMode: Long?,
+    val ldacBitrateScale: ReportedLdacBitrateScale?,
 )
+
+/**
+ * What the LDAC bitrate of a connection can be set to, as the native stack reports it from libldac.
+ *
+ * @property values the bitrate of every frame length LDAC encodes, shortest first
+ * @property steps the frame lengths of the software encoder while Granular selection is off
+ * @property offloadFrameLengths the frame length of each hardware offload level
+ * @property defaultAdaptiveRange the range LDAC Adaptive moves in when the user does not set one
+ * @property linkLimit the longest frame that fits the link, or null while the stream is not open
+ */
+data class ReportedLdacBitrateScale(
+    val values: LdacFrameBitrates,
+    val steps: List<LdacFrameLength>,
+    val offloadFrameLengths: LdacOffloadFrameLengths,
+    val defaultAdaptiveRange: LdacFrameRange,
+    val linkLimit: LdacFrameLength?,
+) {
+    /**
+     * Reads the scale in the form JNI constructs it: frame lengths in bytes, and the bitrates in
+     * bits per second of the frame lengths from [shortestFrameBytes] on, one byte apart.
+     */
+    constructor(
+        shortestFrameBytes: Int,
+        bitsPerSecondAt44_1kHz: IntArray,
+        bitsPerSecondAt48kHz: IntArray,
+        stepFrameBytes: IntArray,
+        offloadHighFrameBytes: Int,
+        offloadMidFrameBytes: Int,
+        offloadLowFrameBytes: Int,
+        defaultAdaptiveMinFrameBytes: Int,
+        defaultAdaptiveMaxFrameBytes: Int,
+        linkMaxFrameBytes: Int?,
+    ) : this(
+        values =
+            LdacFrameBitrates(
+                shortest = LdacFrameLength(shortestFrameBytes),
+                bitsPerSecondAt44_1kHz = bitsPerSecondAt44_1kHz,
+                bitsPerSecondAt48kHz = bitsPerSecondAt48kHz,
+            ),
+        steps = stepFrameBytes.map(::LdacFrameLength),
+        offloadFrameLengths =
+            LdacOffloadFrameLengths(
+                high = LdacFrameLength(offloadHighFrameBytes),
+                mid = LdacFrameLength(offloadMidFrameBytes),
+                low = LdacFrameLength(offloadLowFrameBytes),
+            ),
+        defaultAdaptiveRange =
+            LdacFrameRange(
+                min = LdacFrameLength(defaultAdaptiveMinFrameBytes),
+                max = LdacFrameLength(defaultAdaptiveMaxFrameBytes),
+            ),
+        linkLimit = linkMaxFrameBytes?.let(::LdacFrameLength),
+    )
+}

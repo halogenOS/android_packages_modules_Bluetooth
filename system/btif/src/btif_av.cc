@@ -440,6 +440,23 @@ public:
    */
   void UpdateOffloadingPreference(std::vector<btav_a2dp_codec_config_t> offloading_preference);
 
+  /**
+   * Applies a new LDAC bitrate of the active peer where the stream does not read it from the codec
+   * config: in the L2CAP rate control, and in hardware offload in the audio HAL session, which
+   * reads the bitrate only when it starts. The session restarts at once while the peer does not
+   * stream, and once the stream stops otherwise.
+   *
+   * @param peer_address the peer whose LDAC bitrate is set
+   */
+  void UpdateLdacBitrate(const RawAddress& peer_address);
+
+  /**
+   * Restarts the session with |peer_address| when a new LDAC bitrate waits for its stream to stop.
+   *
+   * @param peer_address the peer whose stream stopped
+   */
+  void RestartSessionForWaitingLdacBitrate(const RawAddress& peer_address);
+
   btav_source_callbacks_t* Callbacks() { return callbacks_; }
   bool Enabled() const { return enabled_; }
   bool A2dpOffloadEnabled() const { return a2dp_offload_enabled_; }
@@ -650,6 +667,8 @@ private:
   bool enabled_;
   bool a2dp_offload_enabled_;
   std::vector<btav_a2dp_codec_config_t> offloading_preference_;
+  // The active peer whose new LDAC bitrate waits for the stream to stop, to restart the session.
+  std::optional<RawAddress> ldac_bitrate_waiting_peer_;
   int max_connected_peers_;
   std::map<RawAddress, BtifAvPeer*> peers_;
   std::set<RawAddress> silenced_peers_;
@@ -1268,6 +1287,38 @@ void BtifAvSource::UpdateOffloadingPreference(
 
   log::info("restart the session with {} to switch the encoder for {}", active_peer_,
             A2DP_CodecIndexStr(codec_index));
+  btif_a2dp_source_restart_session(active_peer_, active_peer_, std::promise<void>());
+}
+
+void BtifAvSource::UpdateLdacBitrate(const RawAddress& peer_address) {
+  if (peer_address != active_peer_) {
+    return;
+  }
+  btif_a2dp_source_update_rate_control(peer_address);
+  // The software encoder applies the bitrate itself from the next packet.
+  if (!btif_av_is_a2dp_offload_running()) {
+    return;
+  }
+  BtifAvPeer* peer = FindPeer(peer_address);
+  if (peer != nullptr && peer->IsStreaming()) {
+    log::info("the session with {} takes the LDAC bitrate once the stream stops", peer_address);
+    ldac_bitrate_waiting_peer_ = peer_address;
+    return;
+  }
+  log::info("restart the session with {} for the LDAC bitrate", peer_address);
+  btif_a2dp_source_restart_session(active_peer_, active_peer_, std::promise<void>());
+}
+
+void BtifAvSource::RestartSessionForWaitingLdacBitrate(const RawAddress& peer_address) {
+  if (ldac_bitrate_waiting_peer_ != peer_address) {
+    return;
+  }
+  ldac_bitrate_waiting_peer_.reset();
+  // A session with another active peer reads the bitrate when it starts.
+  if (peer_address != active_peer_) {
+    return;
+  }
+  log::info("restart the session with {} for the LDAC bitrate", peer_address);
   btif_a2dp_source_restart_session(active_peer_, active_peer_, std::promise<void>());
 }
 
@@ -2323,6 +2374,11 @@ void BtifAvStateMachine::StateOpened::OnEnter() {
   peer_.ClearFlags(BtifAvPeer::kFlagLocalSuspendPending | BtifAvPeer::kFlagPendingStart |
                    BtifAvPeer::kFlagPendingStop);
 
+  if (peer_.IsSink()) {
+    do_in_main_thread(base::BindOnce(&BtifAvSource::RestartSessionForWaitingLdacBitrate,
+                                     base::Unretained(&btif_av_source), peer_.PeerAddress()));
+  }
+
   // Set the active peer if the first connected device.
   // NOTE: This should be done only if we are A2DP Sink, because the A2DP Sink
   // implementation in Java doesn't support active devices (yet).
@@ -3115,6 +3171,12 @@ static void btif_report_audio_delay(const RawAddress& peer_address, int delay) {
   }
 }
 
+void btif_av_report_source_encoder_bitrate_changed() {
+  if (btif_av_source.Enabled()) {
+    do_in_jni_thread(base::BindOnce(btif_av_source.Callbacks()->encoder_bitrate_changed_cb));
+  }
+}
+
 void btif_av_report_source_codec_state(
         const RawAddress& peer_address, const btav_a2dp_codec_config_t& codec_config,
         const btav_a2dp_codec_quality_t& quality,
@@ -3859,6 +3921,32 @@ void btif_av_source_cleanup(void) {
 void btif_av_sink_cleanup(void) {
   log::info("");
   do_in_main_thread(base::BindOnce(&BtifAvSink::Cleanup, base::Unretained(&btif_av_sink)));
+}
+
+bool btif_av_source_set_ldac_bitrate(const RawAddress& peer_address,
+                                     const btav_a2dp_ldac_bitrate_t& bitrate) {
+  if (!bta_av_co_set_ldac_bitrate(peer_address, bitrate)) {
+    return false;
+  }
+  do_in_main_thread(base::BindOnce(&BtifAvSource::UpdateLdacBitrate,
+                                   base::Unretained(&btif_av_source), peer_address));
+  return true;
+}
+
+btav_a2dp_ldac_encoder_bitrate_t btif_av_source_get_ldac_encoder_bitrate(
+        const RawAddress& peer_address) {
+  if (peer_address != btif_av_source_active_peer()) {
+    return btav_a2dp_ldac_reading_unavailable_t::kNotActivePeer;
+  }
+  return bta_av_co_get_ldac_encoder_bitrate(peer_address);
+}
+
+btav_a2dp_ldac_offload_bitrate_t btif_av_source_get_ldac_offload_bitrate(
+        const RawAddress& peer_address) {
+  if (peer_address != btif_av_source_active_peer()) {
+    return btav_a2dp_ldac_reading_unavailable_t::kNotActivePeer;
+  }
+  return bta_av_co_get_ldac_offload_bitrate(peer_address);
 }
 
 RawAddress btif_av_source_active_peer(void) { return btif_av_source.ActivePeer(); }

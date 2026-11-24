@@ -30,6 +30,7 @@
 #include <list>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,38 @@ typedef struct {
   bool peer_supports_3mbps;  // True if the A2DP peer supports 3 Mbps EDR
   uint16_t peer_mtu;         // MTU of the A2DP peer
 } tA2DP_ENCODER_INIT_PEER_PARAMS;
+
+// The part of the LDAC source codec that sets the bitrate LDAC runs at for the peer of the codec.
+class A2dpLdacBitrateCodec {
+public:
+  // Sets the bitrate for the peer. A software encoder that runs for the peer applies it from its
+  // next packet.
+  virtual void setLdacBitrate(const btav_a2dp_ldac_bitrate_t& bitrate) = 0;
+
+  // Gets the bitrate set for the peer.
+  virtual btav_a2dp_ldac_bitrate_t getLdacBitrate() const = 0;
+
+  // Gets the bitrate set for the peer for an audio HAL session that starts, and records it as the
+  // bitrate the session runs at.
+  virtual btav_a2dp_ldac_bitrate_t getLdacBitrateForNewSession() = 0;
+
+  // Gets what the bitrate can be set to for the stream, with the link limit of a link with the
+  // AVDTP MTU |peer_mtu| while the stream is open, or nothing while the codec has no valid
+  // config.
+  virtual std::optional<btav_a2dp_ldac_bitrate_scale_t> getLdacBitrateScale(
+          std::optional<uint16_t> peer_mtu) const = 0;
+
+  // Gets the bitrate of the last packet the software encoder sent for the peer, or nothing while
+  // it has not sent a packet since it started for the peer.
+  virtual std::optional<btav_a2dp_ldac_encoder_reading_t> getEncoderReading() const = 0;
+
+  // Gets the bitrate the last audio HAL session with the peer runs at in hardware offload, or
+  // nothing while a session has not started.
+  virtual std::optional<btav_a2dp_ldac_offload_reading_t> getOffloadReading() const = 0;
+
+protected:
+  ~A2dpLdacBitrateCodec() = default;
+};
 
 class A2dpCodecConfig {
   friend class A2dpCodecs;
@@ -99,6 +132,9 @@ public:
   // the level the codec runs at. The list of levels is empty for a codec that runs at one fixed
   // quality.
   virtual btav_a2dp_codec_quality_t getQuality() const { return {}; }
+
+  // Gets the part of the codec that sets the LDAC bitrate, or nullptr for any codec but LDAC.
+  virtual A2dpLdacBitrateCodec* getLdacBitrateCodec() { return nullptr; }
 
   // Copies out the current OTA codec config to |p_codec_info|.
   // Returns true if the current codec config is valid and copied,

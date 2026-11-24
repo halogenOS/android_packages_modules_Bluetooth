@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <string>
 #include <variant>
@@ -50,6 +51,7 @@ static struct {
   jmethodID onCodecConfigChanged;
   jmethodID onAudioDelayReported;
   jmethodID isMandatoryCodecPreferred;
+  jmethodID onEncoderBitrateChanged;
 } android_bluetooth_A2dpNativeCallback;
 
 static struct {
@@ -98,8 +100,74 @@ static struct {
 } java_lang_Long;
 
 static struct {
+  jclass clazz;
+  jmethodID valueOf;
+} java_lang_Integer;
+
+static struct {
   jobject instance;
 } android_bluetooth_AudioQualityLevelBitrateAdaptive;
+
+static struct {
+  jclass clazz;
+  jmethodID constructor;
+} android_bluetooth_ReportedLdacBitrateScale;
+
+static struct {
+  jclass clazz;
+  jmethodID constructor;
+} android_bluetooth_EncoderBitrateReadingRunning;
+
+static struct {
+  jclass clazz;
+  jmethodID constructor;
+} android_bluetooth_EncoderBitrateReadingEncodedInHardware;
+
+static struct {
+  jobject notActiveDevice;
+  jobject unsupportedByCodec;
+  jobject noPacketSent;
+} android_bluetooth_EncoderBitrateReading;
+
+static struct {
+  jobject khz44_1;
+  jobject khz48;
+} android_bluetooth_LdacRateFamily;
+
+static struct {
+  jobject high;
+  jobject mid;
+  jobject low;
+} android_bluetooth_LdacOffloadLevel;
+
+// A global reference, valid while A2DP is initialized, to the object in the static field fieldName
+// of the class className: the instance of a Kotlin object, or a constant of an enum.
+struct StaticFieldRef {
+  jobject* ref;
+  const char* className;
+  const char* fieldName;
+};
+
+static const StaticFieldRef kStaticFieldRefs[] = {
+        {&android_bluetooth_EncoderBitrateReading.notActiveDevice,
+         "com/android/bluetooth/audioquality/aidl/EncoderBitrateReading$NotActiveDevice",
+         "INSTANCE"},
+        {&android_bluetooth_EncoderBitrateReading.unsupportedByCodec,
+         "com/android/bluetooth/audioquality/aidl/EncoderBitrateReading$UnsupportedByCodec",
+         "INSTANCE"},
+        {&android_bluetooth_EncoderBitrateReading.noPacketSent,
+         "com/android/bluetooth/audioquality/aidl/EncoderBitrateReading$NoPacketSent", "INSTANCE"},
+        {&android_bluetooth_LdacRateFamily.khz44_1,
+         "com/android/bluetooth/audioquality/aidl/LdacRateFamily", "KHZ_44_1"},
+        {&android_bluetooth_LdacRateFamily.khz48,
+         "com/android/bluetooth/audioquality/aidl/LdacRateFamily", "KHZ_48"},
+        {&android_bluetooth_LdacOffloadLevel.high,
+         "com/android/bluetooth/audioquality/aidl/LdacOffloadLevel", "HIGH"},
+        {&android_bluetooth_LdacOffloadLevel.mid,
+         "com/android/bluetooth/audioquality/aidl/LdacOffloadLevel", "MID"},
+        {&android_bluetooth_LdacOffloadLevel.low,
+         "com/android/bluetooth/audioquality/aidl/LdacOffloadLevel", "LOW"},
+};
 
 static std::vector<btav_a2dp_codec_info_t> supported_codecs;
 static std::shared_timed_mutex interface_mutex;
@@ -121,7 +189,7 @@ static jobject newBluetoothCodecType(CallbackEnv& env, btav_a2dp_codec_index_t c
 }
 
 struct AudioQualityLevelBitrateFactory {
-  CallbackEnv& env;
+  JNIEnv* env;
 
   jobject operator()(const btav_a2dp_fixed_bitrate_t& bitrate) const {
     return env->NewObject(android_bluetooth_AudioQualityLevelBitrateFixed.clazz,
@@ -138,26 +206,117 @@ struct AudioQualityLevelBitrateFactory {
   }
 };
 
-// Returns a global reference to the instance of the Kotlin object named className, or nullptr when
-// the class or its INSTANCE field is missing.
-static jobject newGlobalKotlinObjectRef(JNIEnv* env, const std::string& className) {
+// Returns a global reference to the object of the class className in its static field fieldName,
+// or nullptr when the class or the field is missing.
+static jobject newGlobalStaticFieldRef(JNIEnv* env, const std::string& className,
+                                       const char* fieldName) {
   ScopedLocalRef<jclass> clazz(env, env->FindClass(className.c_str()));
   if (clazz.get() == nullptr) {
     return nullptr;
   }
-  jfieldID instanceField =
-          env->GetStaticFieldID(clazz.get(), "INSTANCE", ("L" + className + ";").c_str());
-  if (instanceField == nullptr) {
+  jfieldID field = env->GetStaticFieldID(clazz.get(), fieldName, ("L" + className + ";").c_str());
+  if (field == nullptr) {
     return nullptr;
   }
-  ScopedLocalRef<jobject> instance(env, env->GetStaticObjectField(clazz.get(), instanceField));
-  return env->NewGlobalRef(instance.get());
+  ScopedLocalRef<jobject> object(env, env->GetStaticObjectField(clazz.get(), field));
+  return env->NewGlobalRef(object.get());
 }
+
+// Returns a global reference to the instance of the Kotlin object named className, or nullptr when
+// the class or its INSTANCE field is missing.
+static jobject newGlobalKotlinObjectRef(JNIEnv* env, const std::string& className) {
+  return newGlobalStaticFieldRef(env, className, "INSTANCE");
+}
+
+static jintArray newIntArray(JNIEnv* env, const std::vector<jint>& values) {
+  jintArray array = env->NewIntArray((jsize)values.size());
+  env->SetIntArrayRegion(array, 0, (jsize)values.size(), values.data());
+  return array;
+}
+
+static jobject newReportedLdacBitrateScaleOrNull(
+        JNIEnv* env, const std::optional<btav_a2dp_ldac_bitrate_scale_t>& scale) {
+  if (!scale) {
+    return nullptr;
+  }
+  std::vector<jint> bits_per_second_at_44_1_khz;
+  std::vector<jint> bits_per_second_at_48_khz;
+  for (const btav_a2dp_ldac_frame_bitrate_t& value : scale->values) {
+    bits_per_second_at_44_1_khz.push_back(value.bitrate.at_44_1_khz.bits_per_second);
+    bits_per_second_at_48_khz.push_back(value.bitrate.at_48_khz.bits_per_second);
+  }
+  ScopedLocalRef<jintArray> at_44_1_khz(env, newIntArray(env, bits_per_second_at_44_1_khz));
+  ScopedLocalRef<jintArray> at_48_khz(env, newIntArray(env, bits_per_second_at_48_khz));
+  ScopedLocalRef<jintArray> steps(env, newIntArray(env, scale->step_frame_bytes));
+  ScopedLocalRef<jobject> link_max_frame_bytes(
+          env, scale->link_max_frame_bytes
+                       ? env->CallStaticObjectMethod(java_lang_Integer.clazz,
+                                                     java_lang_Integer.valueOf,
+                                                     (jint)*scale->link_max_frame_bytes)
+                       : nullptr);
+  return env->NewObject(
+          android_bluetooth_ReportedLdacBitrateScale.clazz,
+          android_bluetooth_ReportedLdacBitrateScale.constructor,
+          (jint)scale->values.front().frame_bytes, at_44_1_khz.get(), at_48_khz.get(),
+          steps.get(), (jint)scale->offload_frame_bytes.high, (jint)scale->offload_frame_bytes.mid,
+          (jint)scale->offload_frame_bytes.low, (jint)scale->default_adaptive_range.min_frame_bytes,
+          (jint)scale->default_adaptive_range.max_frame_bytes, link_max_frame_bytes.get());
+}
+
+static jobject ldacRateFamilyObject(btav_a2dp_ldac_rate_family_t family) {
+  switch (family) {
+    case btav_a2dp_ldac_rate_family_t::k44_1kHz:
+      return android_bluetooth_LdacRateFamily.khz44_1;
+    case btav_a2dp_ldac_rate_family_t::k48kHz:
+      return android_bluetooth_LdacRateFamily.khz48;
+  }
+}
+
+static jobject ldacOffloadLevelObject(btav_a2dp_ldac_offload_level_t level) {
+  switch (level) {
+    case btav_a2dp_ldac_offload_level_t::kHigh:
+      return android_bluetooth_LdacOffloadLevel.high;
+    case btav_a2dp_ldac_offload_level_t::kMid:
+      return android_bluetooth_LdacOffloadLevel.mid;
+    case btav_a2dp_ldac_offload_level_t::kLow:
+      return android_bluetooth_LdacOffloadLevel.low;
+  }
+}
+
+struct EncoderBitrateReadingFactory {
+  JNIEnv* env;
+
+  jobject operator()(const btav_a2dp_ldac_encoder_reading_t& reading) const {
+    ScopedLocalRef<jobject> fixed(env, AudioQualityLevelBitrateFactory{env}(reading.bitrate));
+    return env->NewObject(android_bluetooth_EncoderBitrateReadingRunning.clazz,
+                          android_bluetooth_EncoderBitrateReadingRunning.constructor, fixed.get(),
+                          (jint)reading.sample_rate_hz, ldacRateFamilyObject(reading.rate_family));
+  }
+
+  jobject operator()(const btav_a2dp_ldac_offload_reading_t& reading) const {
+    return env->NewObject(
+            android_bluetooth_EncoderBitrateReadingEncodedInHardware.clazz,
+            android_bluetooth_EncoderBitrateReadingEncodedInHardware.constructor,
+            (jint)reading.sample_rate_hz, ldacRateFamilyObject(reading.rate_family),
+            reading.offload_level ? ldacOffloadLevelObject(*reading.offload_level) : nullptr);
+  }
+
+  jobject operator()(btav_a2dp_ldac_reading_unavailable_t reason) const {
+    switch (reason) {
+      case btav_a2dp_ldac_reading_unavailable_t::kNotActivePeer:
+        return env->NewLocalRef(android_bluetooth_EncoderBitrateReading.notActiveDevice);
+      case btav_a2dp_ldac_reading_unavailable_t::kUnsupportedByCodec:
+        return env->NewLocalRef(android_bluetooth_EncoderBitrateReading.unsupportedByCodec);
+      case btav_a2dp_ldac_reading_unavailable_t::kNoPacketSent:
+        return env->NewLocalRef(android_bluetooth_EncoderBitrateReading.noPacketSent);
+    }
+  }
+};
 
 static jobject newCodecQualityLevel(CallbackEnv& env,
                                     const btav_a2dp_codec_quality_level_t& level) {
-  ScopedLocalRef<jobject> bitrate(env.get(),
-                                  std::visit(AudioQualityLevelBitrateFactory{env}, level.bitrate));
+  ScopedLocalRef<jobject> bitrate(
+          env.get(), std::visit(AudioQualityLevelBitrateFactory{env.get()}, level.bitrate));
   ScopedLocalRef<jobject> audioQualityLevel(
           env.get(), env->NewObject(android_bluetooth_AudioQualityLevel.clazz,
                                     android_bluetooth_AudioQualityLevel.constructor,
@@ -272,11 +431,15 @@ static void bta2dp_audio_config_callback(
     sCallbackEnv->DeleteLocalRef(capObj);
   }
 
+  ScopedLocalRef<jobject> ldac_bitrate_scale(
+          sCallbackEnv.get(),
+          newReportedLdacBitrateScaleOrNull(sCallbackEnv.get(), quality.ldac_bitrate_scale));
+
   ScopedLocalRef<jbyteArray> addr = addressToJByteArray(sCallbackEnv, bd_addr);
   sCallbackEnv->CallVoidMethod(
           mCallbacksObj, android_bluetooth_A2dpNativeCallback.onCodecConfigChanged, addr.get(),
           codecConfigObj, quality_levels_array, current_quality_mode.get(),
-          local_capabilities_array, selectable_capabilities_array);
+          ldac_bitrate_scale.get(), local_capabilities_array, selectable_capabilities_array);
 }
 
 static bool bta2dp_mandatory_codec_preferred_callback(const RawAddress& bd_addr) {
@@ -309,6 +472,17 @@ static void bta2dp_audio_delay_reported_callback(const RawAddress& bd_addr, int 
                                addr.get(), (jint)delay);
 }
 
+static void bta2dp_encoder_bitrate_changed_callback() {
+  std::shared_lock<std::shared_timed_mutex> lock(callbacks_mutex);
+  CallbackEnv sCallbackEnv(__func__);
+  if (!sCallbackEnv.valid() || mCallbacksObj == nullptr) {
+    return;
+  }
+
+  sCallbackEnv->CallVoidMethod(mCallbacksObj,
+                               android_bluetooth_A2dpNativeCallback.onEncoderBitrateChanged);
+}
+
 static btav_source_callbacks_t sBluetoothA2dpCallbacks = {
         sizeof(sBluetoothA2dpCallbacks),
         bta2dp_connection_state_callback,
@@ -316,6 +490,7 @@ static btav_source_callbacks_t sBluetoothA2dpCallbacks = {
         bta2dp_audio_config_callback,
         bta2dp_mandatory_codec_preferred_callback,
         bta2dp_audio_delay_reported_callback,
+        bta2dp_encoder_bitrate_changed_callback,
 };
 
 static std::vector<btav_a2dp_codec_config_t> prepareCodecPreferences(
@@ -415,12 +590,30 @@ static void initNative(JNIEnv* env, jobject object, jint maxConnectedAudioDevice
   android_bluetooth_AudioQualityLevelBitrateAdaptive.instance = newGlobalKotlinObjectRef(
           env, "com/android/bluetooth/audioquality/aidl/AudioQualityLevel$Bitrate$Adaptive");
   java_lang_Long.clazz = (jclass)env->NewGlobalRef(env->FindClass("java/lang/Long"));
+  android_bluetooth_EncoderBitrateReadingRunning.clazz = (jclass)env->NewGlobalRef(
+          env->FindClass("com/android/bluetooth/audioquality/aidl/EncoderBitrateReading$Running"));
+  android_bluetooth_EncoderBitrateReadingEncodedInHardware.clazz =
+          (jclass)env->NewGlobalRef(env->FindClass("com/android/bluetooth/audioquality/aidl/"
+                                                   "EncoderBitrateReading$EncodedInHardware"));
+  java_lang_Integer.clazz = (jclass)env->NewGlobalRef(env->FindClass("java/lang/Integer"));
+  android_bluetooth_ReportedLdacBitrateScale.clazz = (jclass)env->NewGlobalRef(
+          env->FindClass("com/android/bluetooth/a2dp/ReportedLdacBitrateScale"));
+  for (const StaticFieldRef& object : kStaticFieldRefs) {
+    *object.ref = newGlobalStaticFieldRef(env, object.className, object.fieldName);
+    if (*object.ref == nullptr) {
+      log::error("Failed to allocate Global Ref for {} of {}", object.fieldName, object.className);
+      return;
+    }
+  }
   if (android_bluetooth_CodecQualityLevel.clazz == nullptr ||
       android_bluetooth_AudioQualityLevel.clazz == nullptr ||
       android_bluetooth_AudioQualityLevelBitrateFixed.clazz == nullptr ||
       android_bluetooth_AudioQualityLevelBitrateVariable.instance == nullptr ||
       android_bluetooth_AudioQualityLevelBitrateAdaptive.instance == nullptr ||
-      java_lang_Long.clazz == nullptr) {
+      java_lang_Long.clazz == nullptr || java_lang_Integer.clazz == nullptr ||
+      android_bluetooth_EncoderBitrateReadingRunning.clazz == nullptr ||
+      android_bluetooth_EncoderBitrateReadingEncodedInHardware.clazz == nullptr ||
+      android_bluetooth_ReportedLdacBitrateScale.clazz == nullptr) {
     log::error("Failed to allocate Global Ref for the codec quality level classes");
     return;
   }
@@ -466,6 +659,18 @@ static void cleanupNative(JNIEnv* env, jobject /* object */) {
   android_bluetooth_AudioQualityLevelBitrateAdaptive.instance = nullptr;
   env->DeleteGlobalRef(java_lang_Long.clazz);
   java_lang_Long.clazz = nullptr;
+  env->DeleteGlobalRef(android_bluetooth_EncoderBitrateReadingRunning.clazz);
+  android_bluetooth_EncoderBitrateReadingRunning.clazz = nullptr;
+  env->DeleteGlobalRef(android_bluetooth_EncoderBitrateReadingEncodedInHardware.clazz);
+  android_bluetooth_EncoderBitrateReadingEncodedInHardware.clazz = nullptr;
+  env->DeleteGlobalRef(java_lang_Integer.clazz);
+  java_lang_Integer.clazz = nullptr;
+  env->DeleteGlobalRef(android_bluetooth_ReportedLdacBitrateScale.clazz);
+  android_bluetooth_ReportedLdacBitrateScale.clazz = nullptr;
+  for (const StaticFieldRef& object : kStaticFieldRefs) {
+    env->DeleteGlobalRef(*object.ref);
+    *object.ref = nullptr;
+  }
 
   if (mCallbacksObj != nullptr) {
     env->DeleteGlobalRef(mCallbacksObj);
@@ -574,6 +779,64 @@ static void setCodecOffloadingPreferenceNative(JNIEnv* env, jobject object,
   btif_av_source_set_offloading_preference(std::move(codec_offloading));
 }
 
+// Gets the LDAC hardware offload level of the LdacOffloadLevel constant |level|, or nothing when
+// |level| is none of the constants ldacOffloadLevelObject maps.
+static std::optional<btav_a2dp_ldac_offload_level_t> ldacOffloadLevelOf(JNIEnv* env,
+                                                                        jobject level) {
+  for (btav_a2dp_ldac_offload_level_t offload_level :
+       {btav_a2dp_ldac_offload_level_t::kHigh, btav_a2dp_ldac_offload_level_t::kMid,
+        btav_a2dp_ldac_offload_level_t::kLow}) {
+    if (env->IsSameObject(level, ldacOffloadLevelObject(offload_level))) {
+      return offload_level;
+    }
+  }
+  return std::nullopt;
+}
+
+static jboolean setLdacAdaptiveBitrateNative(JNIEnv* env, jobject /* object */, jbyteArray address,
+                                             jint minFrameBytes44_1kHz, jint maxFrameBytes44_1kHz,
+                                             jint minFrameBytes48kHz, jint maxFrameBytes48kHz) {
+  std::shared_lock<std::shared_timed_mutex> lock(interface_mutex);
+  btav_a2dp_ldac_adaptive_bitrate_t adaptive = {
+          .frame_range = {.at_44_1_khz = {.min_frame_bytes = minFrameBytes44_1kHz,
+                                          .max_frame_bytes = maxFrameBytes44_1kHz},
+                          .at_48_khz = {.min_frame_bytes = minFrameBytes48kHz,
+                                        .max_frame_bytes = maxFrameBytes48kHz}}};
+  return btif_av_source_set_ldac_bitrate(addressFromJByteArray(env, address), adaptive) ? JNI_TRUE
+                                                                                        : JNI_FALSE;
+}
+
+static jboolean setLdacFixedBitrateNative(JNIEnv* env, jobject /* object */, jbyteArray address,
+                                          jint frameBytes44_1kHz, jint frameBytes48kHz,
+                                          jobject offloadLevel) {
+  std::shared_lock<std::shared_timed_mutex> lock(interface_mutex);
+  std::optional<btav_a2dp_ldac_offload_level_t> offload_level =
+          ldacOffloadLevelOf(env, offloadLevel);
+  if (!offload_level) {
+    log::error("did not find an LDAC hardware offload level for the level the app sent");
+    return JNI_FALSE;
+  }
+  btav_a2dp_ldac_fixed_bitrate_t fixed = {
+          .frame_bytes = {.at_44_1_khz = frameBytes44_1kHz, .at_48_khz = frameBytes48kHz},
+          .offload_level = *offload_level};
+  return btif_av_source_set_ldac_bitrate(addressFromJByteArray(env, address), fixed) ? JNI_TRUE
+                                                                                     : JNI_FALSE;
+}
+
+static jobject getLdacEncoderBitrateNative(JNIEnv* env, jobject /* object */,
+                                           jbyteArray address) {
+  std::shared_lock<std::shared_timed_mutex> lock(interface_mutex);
+  return std::visit(EncoderBitrateReadingFactory{env},
+                    btif_av_source_get_ldac_encoder_bitrate(addressFromJByteArray(env, address)));
+}
+
+static jobject getLdacOffloadBitrateNative(JNIEnv* env, jobject /* object */,
+                                           jbyteArray address) {
+  std::shared_lock<std::shared_timed_mutex> lock(interface_mutex);
+  return std::visit(EncoderBitrateReadingFactory{env},
+                    btif_av_source_get_ldac_offload_bitrate(addressFromJByteArray(env, address)));
+}
+
 int register_com_android_bluetooth_a2dp(JNIEnv* env) {
   const JNINativeMethod methods[] = {
           {"initNative",
@@ -591,6 +854,16 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
            (void*)setCodecConfigPreferenceNative},
           {"setCodecOffloadingPreferenceNative", "([Landroid/bluetooth/BluetoothCodecConfig;)V",
            (void*)setCodecOffloadingPreferenceNative},
+          {"setLdacAdaptiveBitrateNative", "([BIIII)Z", (void*)setLdacAdaptiveBitrateNative},
+          {"setLdacFixedBitrateNative",
+           "([BIILcom/android/bluetooth/audioquality/aidl/LdacOffloadLevel;)Z",
+           (void*)setLdacFixedBitrateNative},
+          {"getLdacEncoderBitrateNative",
+           "([B)Lcom/android/bluetooth/audioquality/aidl/EncoderBitrateReading;",
+           (void*)getLdacEncoderBitrateNative},
+          {"getLdacOffloadBitrateNative",
+           "([B)Lcom/android/bluetooth/audioquality/aidl/EncoderBitrateReading;",
+           (void*)getLdacOffloadBitrateNative},
   };
   const int result =
           REGISTER_NATIVE_METHODS(env, "com/android/bluetooth/a2dp/A2dpNativeInterface", methods);
@@ -607,6 +880,7 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
            "([BLandroid/bluetooth/BluetoothCodecConfig;"
            "[Lcom/android/bluetooth/a2dp/CodecQualityLevel;"
            "Ljava/lang/Long;"
+           "Lcom/android/bluetooth/a2dp/ReportedLdacBitrateScale;"
            "[Landroid/bluetooth/BluetoothCodecConfig;"
            "[Landroid/bluetooth/BluetoothCodecConfig;)V",
            &android_bluetooth_A2dpNativeCallback.onCodecConfigChanged},
@@ -614,6 +888,8 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
            &android_bluetooth_A2dpNativeCallback.onAudioDelayReported},
           {"isMandatoryCodecPreferred", "([B)Z",
            &android_bluetooth_A2dpNativeCallback.isMandatoryCodecPreferred},
+          {"onEncoderBitrateChanged", "()V",
+           &android_bluetooth_A2dpNativeCallback.onEncoderBitrateChanged},
   };
   GET_JAVA_METHODS(env, "com/android/bluetooth/a2dp/A2dpNativeCallback", javaMethods);
 
@@ -666,10 +942,42 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
   GET_JAVA_METHODS(env, "com/android/bluetooth/audioquality/aidl/AudioQualityLevel$Bitrate$Fixed",
                    fixedBitrateMethods);
 
+  const JNIJavaMethod runningReadingMethods[] = {
+          {"<init>",
+           "(Lcom/android/bluetooth/audioquality/aidl/AudioQualityLevel$Bitrate$Fixed;I"
+           "Lcom/android/bluetooth/audioquality/aidl/LdacRateFamily;)V",
+           &android_bluetooth_EncoderBitrateReadingRunning.constructor},
+  };
+  GET_JAVA_METHODS(env, "com/android/bluetooth/audioquality/aidl/EncoderBitrateReading$Running",
+                   runningReadingMethods);
+
+  const JNIJavaMethod encodedInHardwareReadingMethods[] = {
+          {"<init>",
+           "(ILcom/android/bluetooth/audioquality/aidl/LdacRateFamily;"
+           "Lcom/android/bluetooth/audioquality/aidl/LdacOffloadLevel;)V",
+           &android_bluetooth_EncoderBitrateReadingEncodedInHardware.constructor},
+  };
+  GET_JAVA_METHODS(env,
+                   "com/android/bluetooth/audioquality/aidl/"
+                   "EncoderBitrateReading$EncodedInHardware",
+                   encodedInHardwareReadingMethods);
+
+  const JNIJavaMethod reportedLdacBitrateScaleMethods[] = {
+          {"<init>", "(I[I[I[IIIIIILjava/lang/Integer;)V",
+           &android_bluetooth_ReportedLdacBitrateScale.constructor},
+  };
+  GET_JAVA_METHODS(env, "com/android/bluetooth/a2dp/ReportedLdacBitrateScale",
+                   reportedLdacBitrateScaleMethods);
+
   const JNIJavaMethod longMethods[] = {
           {"valueOf", "(J)Ljava/lang/Long;", &java_lang_Long.valueOf, true},
   };
   GET_JAVA_METHODS(env, "java/lang/Long", longMethods);
+
+  const JNIJavaMethod integerMethods[] = {
+          {"valueOf", "(I)Ljava/lang/Integer;", &java_lang_Integer.valueOf, true},
+  };
+  GET_JAVA_METHODS(env, "java/lang/Integer", integerMethods);
 
   return 0;
 }
