@@ -20,6 +20,7 @@ import com.android.bluetooth.a2dp.CodecQualityLevel
 import com.android.bluetooth.a2dp.CodecStatusListener
 import com.android.bluetooth.a2dp.CodecStatusReport
 import com.android.bluetooth.a2dp.ReportedLdacBitrateScale
+import com.android.bluetooth.a2dp.SendQueueReadingListener
 import com.android.bluetooth.audioquality.aidl.A2dpHardwareOffload
 import com.android.bluetooth.audioquality.aidl.AudioQuality
 import com.android.bluetooth.audioquality.aidl.AudioQualityLevel
@@ -27,6 +28,7 @@ import com.android.bluetooth.audioquality.aidl.AudioQualityLevel.Bitrate
 import com.android.bluetooth.audioquality.aidl.LdacBitrate
 import com.android.bluetooth.audioquality.aidl.LdacQuality
 import com.android.bluetooth.audioquality.aidl.OffloadableCodec
+import com.android.bluetooth.audioquality.aidl.SendQueueReading
 import com.android.bluetooth.btservice.AdapterService
 import com.android.bluetooth.storage.BluetoothStorageManager
 import kotlin.jvm.optionals.getOrNull
@@ -101,7 +103,9 @@ enum class SetCodecOffloadedResult {
 class AudioQualityService(
     private val adapterService: AdapterService,
     private val storage: BluetoothStorageManager,
-) : CodecStatusListener {
+    /** Whether the process loaded the native library, whose calls the binder makes directly. */
+    val nativeLibraryLoaded: Boolean,
+) : CodecStatusListener, SendQueueReadingListener {
     /** The binder of [AudioQualityBinderService] while this service is bound to it. */
     @Volatile private var binder: AudioQualityBinder? = null
 
@@ -164,6 +168,14 @@ class AudioQualityService(
     /** Emits the quality of each headset, whose reading of the encoder bitrate can be new. */
     fun onEncoderBitrateChanged() {
         binder?.publishEach(::getQuality)
+    }
+
+    override fun onSendQueueReading(device: BluetoothDevice, reading: SendQueueReading?) {
+        binder?.sendQueueFlows?.get(device)?.publish(reading)
+    }
+
+    override fun onSendQueueReadingsEndedForEveryHeadset() {
+        binder?.endSendQueueReadings()
     }
 
     /**

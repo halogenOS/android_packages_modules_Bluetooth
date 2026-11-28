@@ -176,6 +176,19 @@ void bta_av_co_audio_drop(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_add
 
 /*******************************************************************************
  *
+ * Function         bta_av_co_audio_hold
+ *
+ * Description      The media data path keeps an audio packet back, because
+ *                  L2CAP holds BTA_AV_QUEUE_DATA_CHK_NUM packets of the
+ *                  channel to the peer.
+ *
+ * Returns          void
+ *
+ ******************************************************************************/
+void bta_av_co_audio_hold(const RawAddress& peer_address);
+
+/*******************************************************************************
+ *
  * Function         bta_av_co_audio_delay
  *
  * Description      This function is called by AV when the audio stream

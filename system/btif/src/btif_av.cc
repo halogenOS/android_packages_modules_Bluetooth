@@ -3177,6 +3177,19 @@ void btif_av_report_source_encoder_bitrate_changed() {
   }
 }
 
+void btif_av_source_set_send_queue_counting(bool counting) {
+  btif_a2dp_source_set_send_queue_counting(counting);
+}
+
+void btif_av_report_source_send_queue_reading(
+        const RawAddress& peer_address,
+        const std::optional<btav_a2dp_send_queue_reading_t>& reading) {
+  if (btif_av_source.Enabled()) {
+    do_in_jni_thread(base::BindOnce(btif_av_source.Callbacks()->send_queue_reading_cb,
+                                    peer_address, reading));
+  }
+}
+
 void btif_av_report_source_codec_state(
         const RawAddress& peer_address, const btav_a2dp_codec_config_t& codec_config,
         const btav_a2dp_codec_quality_t& quality,

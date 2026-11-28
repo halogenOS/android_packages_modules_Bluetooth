@@ -1055,11 +1055,13 @@ public class AdapterService extends Service {
                 getApplicationContext()
                         .getPackageManager()
                         .hasSystemFeature(PackageManager.FEATURE_LEANBACK_ONLY);
+        boolean nativeLibraryLoaded = false;
         if (Util.isInstrumentationTestMode()) {
             Log.w(TAG, "This Bluetooth App is instrumented. ** Skip loading the native **");
         } else {
             Log.d(TAG, "Loading JNI Library");
             System.loadLibrary("bluetooth_jni");
+            nativeLibraryLoaded = true;
         }
         mNativeInterface.init(
                 this,
@@ -1100,7 +1102,7 @@ public class AdapterService extends Service {
         mActiveDeviceManager = new ActiveDeviceManager(this, mStorage);
         mActiveDeviceManager.start();
 
-        mAudioQualityService = new AudioQualityService(this, mStorage);
+        mAudioQualityService = new AudioQualityService(this, mStorage, nativeLibraryLoaded);
         mAudioQualityService.start();
 
         mCompanionManager = new CompanionManager(this);
@@ -1390,6 +1392,7 @@ public class AdapterService extends Service {
                 a2dpService.registerCodecStatusListener(mAudioQualityService);
                 a2dpService.registerEncoderBitrateListener(
                         mAudioQualityService::onEncoderBitrateChanged);
+                a2dpService.registerSendQueueReadingListener(mAudioQualityService);
                 yield a2dpService;
             }
             case BluetoothProfile.A2DP_SINK -> new A2dpSinkService(this);

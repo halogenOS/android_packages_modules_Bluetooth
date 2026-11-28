@@ -21,6 +21,8 @@
 #include <bluetooth/types/address.h>
 #include <hardware/bluetooth.h>
 
+#include <chrono>
+#include <cstddef>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -476,6 +478,22 @@ using btav_a2dp_ldac_encoder_bitrate_t =
 // The LDAC bitrate hardware offload encodes at for a peer, or why the reading is unavailable.
 using btav_a2dp_ldac_offload_bitrate_t =
         std::variant<btav_a2dp_ldac_offload_reading_t, btav_a2dp_ldac_reading_unavailable_t>;
+
+// How full the send queue of the A2DP software encoder was during a window of encoder ticks, and
+// whether the stack lost packets or the link held them back.
+struct btav_a2dp_send_queue_reading_t {
+  // The most packets that waited in the send queue at one encoder tick.
+  size_t peak_packets;
+  // The number of packets at which the stack empties the queue.
+  size_t limit_packets;
+  // Whether the queue overflowed or the media data path dropped a packet.
+  bool dropped;
+  // Whether the media data path held a packet back because L2CAP held the most packets it takes
+  // for the channel.
+  bool congested;
+  // The length of the encoder ticks the reading covers.
+  std::chrono::milliseconds window;
+};
 
 namespace std {
 template <>

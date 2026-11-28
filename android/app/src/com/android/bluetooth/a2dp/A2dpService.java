@@ -61,6 +61,7 @@ import com.android.bluetooth.audioquality.aidl.LdacFrameLength;
 import com.android.bluetooth.audioquality.aidl.LdacFrameRange;
 import com.android.bluetooth.audioquality.aidl.LdacOffloadLevel;
 import com.android.bluetooth.audioquality.aidl.LdacPerRateFamily;
+import com.android.bluetooth.audioquality.aidl.SendQueueReading;
 import com.android.bluetooth.btservice.ActiveDeviceManager;
 import com.android.bluetooth.btservice.AdapterService;
 import com.android.bluetooth.btservice.InteropUtil;
@@ -106,6 +107,8 @@ public class A2dpService extends ConnectableProfile {
             new ConcurrentHashMap<>();
     private final List<CodecStatusListener> mCodecStatusListeners = new CopyOnWriteArrayList<>();
     private final List<Runnable> mEncoderBitrateListeners = new CopyOnWriteArrayList<>();
+    private final List<SendQueueReadingListener> mSendQueueReadingListeners =
+            new CopyOnWriteArrayList<>();
 
     // Protect setActiveDevice()/removeActiveDevice() so all invoked is handled sequentially
     private final Object mActiveSwitchingGuard = new Object();
@@ -204,6 +207,8 @@ public class A2dpService extends ConnectableProfile {
 
         // Step 6: Cleanup native interface
         mNativeInterface.cleanup();
+        mSendQueueReadingListeners.forEach(
+                SendQueueReadingListener::onSendQueueReadingsEndedForEveryHeadset);
 
         // Step 4: Destroy state machines and stop handler thread
         synchronized (mStateMachines) {
@@ -818,6 +823,21 @@ public class A2dpService extends ConnectableProfile {
 
     void onEncoderBitrateChangedFromNative() {
         mEncoderBitrateListeners.forEach(Runnable::run);
+    }
+
+    /**
+     * Registers a listener for the send queue reading of each window of the software encoder
+     * stream to the active device, and for null once the device gets no reading any more. The
+     * native stack counts while {@link A2dpNativeInterface#setSendQueueCounting} turned the
+     * counting on.
+     */
+    public void registerSendQueueReadingListener(SendQueueReadingListener listener) {
+        mSendQueueReadingListeners.add(requireNonNull(listener));
+    }
+
+    void onSendQueueReadingFromNative(BluetoothDevice device, @Nullable SendQueueReading reading) {
+        mSendQueueReadingListeners.forEach(
+                listener -> listener.onSendQueueReading(device, reading));
     }
 
     /** Returns the object that stores which codecs are encoded in hardware offload. */

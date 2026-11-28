@@ -669,6 +669,7 @@ BT_HDR* BtaAvCo::GetNextSourceDataPacket(const uint8_t* p_codec_info, uint32_t* 
 
 void BtaAvCo::DataPacketWasDropped(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_address) {
   log::error("peer {} dropped audio packet on handle 0x{:x}", peer_address, bta_av_handle);
+  btif_a2dp_source_count_data_path_drop(peer_address);
 }
 
 void BtaAvCo::ProcessAudioDelay(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_address,
@@ -1620,6 +1621,10 @@ BT_HDR* bta_av_co_audio_source_data_path(const uint8_t* p_codec_info, uint32_t* 
 
 void bta_av_co_audio_drop(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_address) {
   bta_av_co_cb.DataPacketWasDropped(bta_av_handle, peer_address);
+}
+
+void bta_av_co_audio_hold(const RawAddress& peer_address) {
+  btif_a2dp_source_count_link_hold(peer_address);
 }
 
 void bta_av_co_audio_delay(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_address,

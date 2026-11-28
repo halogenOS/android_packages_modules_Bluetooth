@@ -42,6 +42,7 @@ struct bta_av_co_audio_close bta_av_co_audio_close;
 struct bta_av_co_audio_delay bta_av_co_audio_delay;
 struct bta_av_co_audio_disc_res bta_av_co_audio_disc_res;
 struct bta_av_co_audio_drop bta_av_co_audio_drop;
+struct bta_av_co_audio_hold bta_av_co_audio_hold;
 struct bta_av_co_audio_getconfig bta_av_co_audio_getconfig;
 struct bta_av_co_audio_init bta_av_co_audio_init;
 struct bta_av_co_audio_open bta_av_co_audio_open;
@@ -106,6 +107,10 @@ void bta_av_co_audio_disc_res(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer
 void bta_av_co_audio_drop(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_address) {
   inc_func_call_count(__func__);
   test::mock::btif_co_bta_av_co::bta_av_co_audio_drop(bta_av_handle, peer_address);
+}
+void bta_av_co_audio_hold(const RawAddress& peer_address) {
+  inc_func_call_count(__func__);
+  test::mock::btif_co_bta_av_co::bta_av_co_audio_hold(peer_address);
 }
 tA2DP_STATUS bta_av_co_audio_getconfig(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_address,
                                        uint8_t* p_codec_info, uint8_t* p_sep_info_idx, uint8_t seid,

@@ -26,6 +26,7 @@
 #include <bluetooth/types/address.h>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "bt_status.h"
@@ -80,6 +81,15 @@ typedef void (*btav_audio_delay_reported_callback)(const RawAddress& bd_addr, in
  */
 typedef void (*btav_encoder_bitrate_changed_callback)();
 
+/** Callback for the send queue reading of each window of the software encoder
+ *  stream to the active peer bd_addr, while btif_av_source_set_send_queue_counting
+ *  turned the counting on. reading is empty once bd_addr gets no reading any
+ *  more: its stream ended or the counting stopped.
+ *  Used only for the A2DP Source interface.
+ */
+typedef void (*btav_send_queue_reading_callback)(
+        const RawAddress& bd_addr, const std::optional<btav_a2dp_send_queue_reading_t>& reading);
+
 /** BT-AV A2DP Source callback structure. */
 typedef struct {
   /** set to sizeof(btav_source_callbacks_t) */
@@ -90,6 +100,7 @@ typedef struct {
   btav_mandatory_codec_preferred_callback mandatory_codec_preferred_cb;
   btav_audio_delay_reported_callback audio_delay_reported_cb;
   btav_encoder_bitrate_changed_callback encoder_bitrate_changed_cb;
+  btav_send_queue_reading_callback send_queue_reading_cb;
 } btav_source_callbacks_t;
 
 /** BT-AV A2DP Sink callback structure. */
@@ -132,6 +143,14 @@ btav_a2dp_ldac_offload_bitrate_t btif_av_source_get_ldac_offload_bitrate(
         const RawAddress& peer_address);
 // Tells the A2DP source callbacks that the bitrate the software encoder runs at changed.
 void btif_av_report_source_encoder_bitrate_changed();
+// Turns on or off the counting of the send queue readings that the A2DP source callbacks get. The
+// choice holds while the process runs, also while A2DP does not.
+void btif_av_source_set_send_queue_counting(bool counting);
+// Hands the A2DP source callbacks the send queue reading of the last window for |peer_address|,
+// or nothing once the peer gets no reading any more.
+void btif_av_report_source_send_queue_reading(
+        const RawAddress& peer_address,
+        const std::optional<btav_a2dp_send_queue_reading_t>& reading);
 void btif_av_source_cleanup();
 
 /* Interface methods for the A2DP sink stack. */

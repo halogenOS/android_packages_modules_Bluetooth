@@ -13,13 +13,15 @@ import com.android.bluetooth.audioquality.aidl.AudioQuality;
 import com.android.bluetooth.audioquality.aidl.AudioQualityLevel;
 import com.android.bluetooth.audioquality.aidl.IAudioQualityFlow;
 import com.android.bluetooth.audioquality.aidl.IPcmFormatRequestCallback;
+import com.android.bluetooth.audioquality.aidl.ISendQueueFlow;
 import com.android.bluetooth.audioquality.aidl.LdacBitrate;
 
 /**
  * Lists and sets the audio quality levels of the A2DP codec a headset uses, and the LDAC bitrate of
  * a headset. The Bluetooth stack stores the level set for each headset and codec, and the LDAC
  * bitrate for each headset, and sets them again on every connection. It also sets which codecs the
- * phone encodes in hardware offload, for every headset.
+ * phone encodes in hardware offload, for every headset, and reports how full the send queue for a
+ * headset is.
  *
  * Callers granted BLUETOOTH_PRIVILEGED get it through AudioQualityServiceBinding, which binds the
  * service of the Bluetooth app with the name of this interface as action. Each method has a
@@ -121,4 +123,16 @@ interface IAudioQuality {
      */
     @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
     @nullable IAudioQualityFlow getQualityFlow(in BluetoothDevice device, in AttributionSource attributionSource);
+
+    /**
+     * Gets the flow that emits how full the send queue for device is, or null when the Bluetooth
+     * stack does not allow the caller. The flow lasts while the caller is bound to the service,
+     * also while Bluetooth is off. It emits a reading every window while the phone encodes audio
+     * in software for device, and null while nothing plays to it, while another headset is the
+     * active device, while hardware offload encodes, while it is not connected and while
+     * Bluetooth is off. The stack counts only while at least one collector collects a send queue
+     * flow.
+     */
+    @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
+    @nullable ISendQueueFlow getSendQueueFlow(in BluetoothDevice device, in AttributionSource attributionSource);
 }

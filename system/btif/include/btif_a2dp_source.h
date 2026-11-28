@@ -127,4 +127,16 @@ void btif_a2dp_source_debug_dump(int fd);
 // Set the dynamic audio buffer size
 void btif_a2dp_source_set_dynamic_audio_buffer_size(uint8_t dynamic_audio_buffer_size);
 
+// Turns on or off the counting of the send queue readings, which btif_av hands to the A2DP source
+// callbacks. Any thread may call it.
+void btif_a2dp_source_set_send_queue_counting(bool counting);
+
+// Counts for the send queue reading that the media data path for |peer_address| held a packet back
+// because L2CAP holds BTA_AV_QUEUE_DATA_CHK_NUM packets of the channel. Main thread only.
+void btif_a2dp_source_count_link_hold(const RawAddress& peer_address);
+
+// Counts for the send queue reading that the media data path for |peer_address| dropped a packet.
+// Main thread only.
+void btif_a2dp_source_count_data_path_drop(const RawAddress& peer_address);
+
 #endif /* BTIF_A2DP_SOURCE_H */

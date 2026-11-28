@@ -18,13 +18,16 @@ import android.os.RemoteException
 import android.util.Log
 import com.android.bluetooth.Util
 import com.android.bluetooth.Util.callerIsSystemOrActiveOrManagedUser
+import com.android.bluetooth.a2dp.A2dpNativeInterface
 import com.android.bluetooth.a2dp.CodecConfigRequestResult
 import com.android.bluetooth.audioquality.aidl.AudioQuality
 import com.android.bluetooth.audioquality.aidl.AudioQualityLevel
 import com.android.bluetooth.audioquality.aidl.IAudioQuality
 import com.android.bluetooth.audioquality.aidl.IAudioQualityFlow
 import com.android.bluetooth.audioquality.aidl.IPcmFormatRequestCallback
+import com.android.bluetooth.audioquality.aidl.ISendQueueFlow
 import com.android.bluetooth.audioquality.aidl.LdacBitrate
+import com.android.internal.annotations.GuardedBy
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "AudioQualityBinder"
@@ -38,7 +41,7 @@ private enum class CallerCheck {
 
 /**
  * Binder of [AudioQualityBinderService]. Each call checks the caller, then calls the
- * [AudioQualityService] attached by the running Bluetooth stack. The flow for each headset lasts as
+ * [AudioQualityService] attached by the running Bluetooth stack. The flows for each headset last as
  * long as the binder, so a flow collected while the stack is off emits once the stack runs.
  */
 internal class AudioQualityBinder(private val context: Context) : IAudioQuality.Stub() {
@@ -47,17 +50,32 @@ internal class AudioQualityBinder(private val context: Context) : IAudioQuality.
 
     private val flows = ConcurrentHashMap<BluetoothDevice, AudioQualityFlow>()
 
-    /** Makes every call go to [service], the service of the Bluetooth stack that starts. */
+    /** The send queue flow for each headset a caller got one for. */
+    val sendQueueFlows = ConcurrentHashMap<BluetoothDevice, SendQueueFlow>()
+
+    /** Whether a collector collects a send queue flow, so the native stack counts the readings. */
+    @GuardedBy("sendQueueFlows") private var countsSendQueue = false
+
+    /**
+     * Makes every call go to [service], the service of the Bluetooth stack that starts. The
+     * process loads the native library with the first stack, so the counting state collectors set
+     * before reaches the native stack only now.
+     */
     fun attach(service: AudioQualityService) {
         this.service = service
         publishEach(service::getQuality)
+        synchronized(sendQueueFlows) { applySendQueueCounting() }
     }
 
     /** Ends the calls to the service of the Bluetooth stack that stops. Every flow emits null. */
     fun detach() {
         service = null
         publishEach { null }
+        endSendQueueReadings()
     }
+
+    /** Emits null to every send queue flow, as no headset gets a reading any more. */
+    fun endSendQueueReadings() = sendQueueFlows.values.forEach { it.publish(null) }
 
     /**
      * Emits [quality] to the flow for [device], when a caller got that flow. A flow being created
@@ -70,6 +88,24 @@ internal class AudioQualityBinder(private val context: Context) : IAudioQuality.
     /** Emits to the flow for each headset the quality [readQuality] returns for that headset. */
     fun publishEach(readQuality: (BluetoothDevice) -> AudioQuality?) =
         flows.forEach { (device, flow) -> flow.publish(readQuality(device)) }
+
+    /** Has the native stack count while a collector collects any send queue flow. */
+    private fun updateSendQueueCounting() {
+        synchronized(sendQueueFlows) {
+            val counting = sendQueueFlows.values.any { it.isCollected }
+            if (counting == countsSendQueue) return
+            countsSendQueue = counting
+            applySendQueueCounting()
+        }
+    }
+
+    /** Hands [countsSendQueue] to the native stack, once the attached stack loaded its library. */
+    @GuardedBy("sendQueueFlows")
+    private fun applySendQueueCounting() {
+        if (service?.nativeLibraryLoaded == true) {
+            A2dpNativeInterface.setSendQueueCounting(countsSendQueue)
+        }
+    }
 
     /**
      * Checks the caller. A caller without [BLUETOOTH_PRIVILEGED] gets a [SecurityException]. The
@@ -160,6 +196,15 @@ internal class AudioQualityBinder(private val context: Context) : IAudioQuality.
     ): IAudioQualityFlow? =
         readIfAllowed(source, "getQualityFlow") {
             flows.computeIfAbsent(device) { AudioQualityFlow(service?.getQuality(it)) }
+        }
+
+    @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
+    override fun getSendQueueFlow(
+        device: BluetoothDevice,
+        source: AttributionSource,
+    ): ISendQueueFlow? =
+        readIfAllowed(source, "getSendQueueFlow") {
+            sendQueueFlows.computeIfAbsent(device) { SendQueueFlow(::updateSendQueueCounting) }
         }
 }
 

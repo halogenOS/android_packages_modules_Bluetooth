@@ -226,4 +226,13 @@ class A2dpNativeInterface(
     private external fun getLdacEncoderBitrateNative(address: ByteArray): EncoderBitrateReading
 
     private external fun getLdacOffloadBitrateNative(address: ByteArray): EncoderBitrateReading
+
+    companion object {
+        /**
+         * Turns on or off the counting of the send queue readings, which the native stack reports
+         * to [A2dpNativeCallback.onSendQueueReading]. The choice holds while the process runs, also
+         * while A2DP does not, so it needs no instance.
+         */
+        @JvmStatic external fun setSendQueueCounting(counting: Boolean)
+    }
 }

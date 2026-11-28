@@ -31,10 +31,12 @@
 #include <stdio.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <future>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -182,6 +184,8 @@ public:
   int codec_index = -1;
 };
 
+static void btif_a2dp_source_stop_media_timer(void);
+
 class BtifA2dpSource {
 public:
   enum RunState { kStateOff, kStateStartingUp, kStateRunning, kStateShuttingDown };
@@ -199,8 +203,7 @@ public:
     tx_audio_queue = nullptr;
     tx_flush = false;
     if (btif_a2dp_source_is_streaming()) {
-      media_alarm.CancelAndWait();
-      wakelock_release();
+      btif_a2dp_source_stop_media_timer();
     }
     encoder_interface = nullptr;
     encoder_interval_ms = 0;
@@ -248,6 +251,131 @@ static bluetooth::common::MessageLoopThread btif_a2dp_source_thread(
 
 static BtifA2dpSource btif_a2dp_source_cb;
 static uint8_t btif_a2dp_source_dynamic_audio_buffer_size = MAX_OUTPUT_A2DP_FRAME_QUEUE_SZ;
+
+// The length of a send queue reading, chosen for the dialog of a headset: long enough to catch the
+// fullest moment of a stalling link, short enough to follow it.
+constexpr std::chrono::milliseconds kSendQueueWindow{500};
+
+namespace {
+// Counts the send queue readings of the software encoder stream to the active peer, in windows of
+// encoder ticks, while the Bluetooth app watches them. The worker thread owns the window. Holds and
+// data path drops arrive from the main thread and count only for the stream peer.
+class SendQueueReadingCounter {
+public:
+  void SetCounting(bool counting) { counting_.store(counting, std::memory_order_relaxed); }
+
+  // Worker thread: the send queue of the stream overflowed and was flushed.
+  void MarkStreamDropped() { dropped_.store(true, std::memory_order_relaxed); }
+
+  // Main thread: the data path to |peer_address| dropped a packet.
+  void MarkDropped(const RawAddress& peer_address) {
+    if (IsStreamPeer(peer_address)) {
+      dropped_.store(true, std::memory_order_relaxed);
+    }
+  }
+
+  // Main thread: the link to |peer_address| held a packet of the stream back.
+  void MarkCongested(const RawAddress& peer_address) {
+    if (IsStreamPeer(peer_address)) {
+      congested_.store(true, std::memory_order_relaxed);
+    }
+  }
+
+  // Worker thread: a stream to |peer_address| starts, with an encoder tick each |encoder_interval|.
+  void StartStream(const RawAddress& peer_address, std::chrono::milliseconds encoder_interval) {
+    CloseWindow();
+    {
+      std::lock_guard<std::mutex> lock(stream_peer_mutex_);
+      stream_peer_ = peer_address;
+    }
+    encoder_interval_ = encoder_interval;
+    ticks_per_window_ = std::max<int64_t>(1, kSendQueueWindow / encoder_interval);
+  }
+
+  // Worker thread: the stream ended, so its peer gets no reading any more.
+  void EndStream() { CloseWindow(); }
+
+  // Worker thread: an encoder tick of the stream found |queue_packets| packets in the queue.
+  void CountTick(size_t queue_packets) {
+    if (counting_.load(std::memory_order_relaxed) != window_open_) {
+      if (window_open_) {
+        CloseWindow();
+      } else {
+        OpenWindow();
+      }
+    }
+    if (!window_open_) {
+      return;
+    }
+    peak_packets_ = std::max(peak_packets_, queue_packets);
+    if (++ticks_ < ticks_per_window_) {
+      return;
+    }
+    btif_av_report_source_send_queue_reading(
+            StreamPeer(), btav_a2dp_send_queue_reading_t{
+                                  .peak_packets = peak_packets_,
+                                  .limit_packets = btif_a2dp_source_dynamic_audio_buffer_size,
+                                  .dropped = dropped_.exchange(false, std::memory_order_relaxed),
+                                  .congested =
+                                          congested_.exchange(false, std::memory_order_relaxed),
+                                  .window = ticks_ * encoder_interval_,
+                          });
+    peer_has_reading_ = true;
+    ticks_ = 0;
+    peak_packets_ = 0;
+  }
+
+private:
+  RawAddress StreamPeer() const {
+    std::lock_guard<std::mutex> lock(stream_peer_mutex_);
+    return stream_peer_;
+  }
+
+  bool IsStreamPeer(const RawAddress& peer_address) const {
+    std::lock_guard<std::mutex> lock(stream_peer_mutex_);
+    return peer_address == stream_peer_;
+  }
+
+  void OpenWindow() {
+    window_open_ = true;
+    ticks_ = 0;
+    peak_packets_ = 0;
+    dropped_.store(false, std::memory_order_relaxed);
+    congested_.store(false, std::memory_order_relaxed);
+  }
+
+  void CloseWindow() {
+    window_open_ = false;
+    if (peer_has_reading_) {
+      btif_av_report_source_send_queue_reading(StreamPeer(), std::nullopt);
+      peer_has_reading_ = false;
+    }
+  }
+
+  std::atomic<bool> counting_{false};
+  std::atomic<bool> dropped_{false};
+  std::atomic<bool> congested_{false};
+  mutable std::mutex stream_peer_mutex_;
+  RawAddress stream_peer_;  // Guarded by stream_peer_mutex_, written by the worker thread only.
+  std::chrono::milliseconds encoder_interval_{};
+  int64_t ticks_per_window_ = 1;
+  bool window_open_ = false;
+  int64_t ticks_ = 0;
+  size_t peak_packets_ = 0;
+  bool peer_has_reading_ = false;
+};
+}  // namespace
+
+static SendQueueReadingCounter btif_a2dp_source_send_queue_counter;
+
+// Stops the encoder ticks of the software stream, which ends the stream of the send queue counter.
+static void btif_a2dp_source_stop_media_timer(void) {
+  btif_a2dp_source_cb.media_alarm.CancelAndWait();
+  wakelock_release();
+  btif_a2dp_source_thread.DoInThread(
+          base::BindOnce(&SendQueueReadingCounter::EndStream,
+                         base::Unretained(&btif_a2dp_source_send_queue_counter)));
+}
 
 static void btif_a2dp_source_init_delayed(void);
 static bool btif_a2dp_source_startup(void);
@@ -680,8 +808,7 @@ void btif_a2dp_source_shutdown(std::promise<void> shutdown_complete_promise) {
 
   // Stop the timer.
   if (btif_a2dp_source_is_streaming()) {
-    btif_a2dp_source_cb.media_alarm.CancelAndWait();
-    wakelock_release();
+    btif_a2dp_source_stop_media_timer();
   }
 
   fixed_queue_free(btif_a2dp_source_cb.tx_audio_queue, nullptr);
@@ -889,17 +1016,21 @@ static void btif_a2dp_source_audio_tx_start_event(void) {
   log::assert_that(btif_a2dp_source_cb.encoder_interface != nullptr,
                    "assert failed: btif_a2dp_source_cb.encoder_interface != nullptr");
 
-  log::info("starting media encoder timer with interval {}ms",
-            btif_a2dp_source_cb.encoder_interface->get_encoder_interval_ms());
+  const std::chrono::milliseconds encoder_interval(
+          btif_a2dp_source_cb.encoder_interface->get_encoder_interval_ms());
+  log::info("starting media encoder timer with interval {}ms", encoder_interval.count());
 
   wakelock_acquire();
   btif_a2dp_source_cb.encoder_interface->feeding_reset();
   btif_a2dp_source_cb.tx_flush = false;
   btif_a2dp_source_cb.sw_audio_is_encoding = true;
+  btif_a2dp_source_thread.DoInThread(
+          base::BindOnce(&SendQueueReadingCounter::StartStream,
+                         base::Unretained(&btif_a2dp_source_send_queue_counter),
+                         btif_av_source_active_peer(), encoder_interval));
   btif_a2dp_source_cb.media_alarm.SchedulePeriodic(
           &btif_a2dp_source_thread, base::BindRepeating(&btif_a2dp_source_audio_handle_timer),
-          std::chrono::milliseconds(
-                  btif_a2dp_source_cb.encoder_interface->get_encoder_interval_ms()));
+          encoder_interval);
 }
 
 static void btif_a2dp_source_audio_tx_stop_event(void) {
@@ -926,8 +1057,7 @@ static void btif_a2dp_source_audio_tx_stop_event(void) {
   }
 
   // Stop the timer first.
-  btif_a2dp_source_cb.media_alarm.CancelAndWait();
-  wakelock_release();
+  btif_a2dp_source_stop_media_timer();
 
   bluetooth::audio::a2dp::ack_stream_suspended(Status::SUCCESS);
 
@@ -968,6 +1098,7 @@ static void btif_a2dp_source_audio_handle_timer(void) {
   if (btif_a2dp_source_cb.encoder_interface->set_transmit_queue_length != nullptr) {
     btif_a2dp_source_cb.encoder_interface->set_transmit_queue_length(tx_queue_len);
   }
+  btif_a2dp_source_send_queue_counter.CountTick(tx_queue_len);
 
   btif_a2dp_source_cb.encoder_interface->send_frames(timestamp_us);
 
@@ -1026,6 +1157,7 @@ static bool btif_a2dp_source_enqueue_callback(BT_HDR* p_buf, size_t frames_n,
     // Keep track of drop-outs
     btif_a2dp_source_cb.stats.tx_queue_dropouts++;
     btif_a2dp_source_cb.stats.tx_queue_last_dropouts_us = now_us;
+    btif_a2dp_source_send_queue_counter.MarkStreamDropped();
 
     // Flush all queued buffers
     size_t drop_n = fixed_queue_length(btif_a2dp_source_cb.tx_audio_queue);
@@ -1303,4 +1435,16 @@ static void btif_a2dp_source_update_metrics(void) {
 
 void btif_a2dp_source_set_dynamic_audio_buffer_size(uint8_t dynamic_audio_buffer_size) {
   btif_a2dp_source_dynamic_audio_buffer_size = dynamic_audio_buffer_size;
+}
+
+void btif_a2dp_source_set_send_queue_counting(bool counting) {
+  btif_a2dp_source_send_queue_counter.SetCounting(counting);
+}
+
+void btif_a2dp_source_count_link_hold(const RawAddress& peer_address) {
+  btif_a2dp_source_send_queue_counter.MarkCongested(peer_address);
+}
+
+void btif_a2dp_source_count_data_path_drop(const RawAddress& peer_address) {
+  btif_a2dp_source_send_queue_counter.MarkDropped(peer_address);
 }

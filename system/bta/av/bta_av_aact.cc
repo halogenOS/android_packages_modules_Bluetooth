@@ -2192,6 +2192,7 @@ void bta_av_data_path(tBTA_AV_SCB* p_scb, tBTA_AV_DATA* /* p_data */) {
       p_scb->cong = true;
     } else {
       /* there's a buffer, but L2CAP does not seem to be moving data */
+      bta_av_co_audio_hold(p_scb->PeerAddress());
       if (new_buf) {
         /* just got this buffer from co_data,
          * put it in queue */

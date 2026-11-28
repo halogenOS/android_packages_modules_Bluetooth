@@ -100,6 +100,16 @@ struct bta_av_co_audio_drop {
 };
 extern struct bta_av_co_audio_drop bta_av_co_audio_drop;
 
+// Name: bta_av_co_audio_hold
+// Params: const RawAddress& peer_address
+// Return: void
+struct bta_av_co_audio_hold {
+  std::function<void(const RawAddress& peer_address)> body{
+          [](const RawAddress& /* peer_address */) {}};
+  void operator()(const RawAddress& peer_address) { body(peer_address); }
+};
+extern struct bta_av_co_audio_hold bta_av_co_audio_hold;
+
 // Name: bta_av_co_audio_getconfig
 // Params: tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_address, uint8_t*
 // p_codec_info, uint8_t* p_sep_info_idx, uint8_t seid, uint8_t* p_num_protect,

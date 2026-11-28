@@ -52,6 +52,7 @@ static struct {
   jmethodID onAudioDelayReported;
   jmethodID isMandatoryCodecPreferred;
   jmethodID onEncoderBitrateChanged;
+  jmethodID onSendQueueReading;
 } android_bluetooth_A2dpNativeCallback;
 
 static struct {
@@ -112,6 +113,11 @@ static struct {
   jclass clazz;
   jmethodID constructor;
 } android_bluetooth_ReportedLdacBitrateScale;
+
+static struct {
+  jclass clazz;
+  jmethodID constructor;
+} android_bluetooth_SendQueueReading;
 
 static struct {
   jclass clazz;
@@ -483,6 +489,34 @@ static void bta2dp_encoder_bitrate_changed_callback() {
                                android_bluetooth_A2dpNativeCallback.onEncoderBitrateChanged);
 }
 
+static jobject newSendQueueReadingOrNull(
+        JNIEnv* env, const std::optional<btav_a2dp_send_queue_reading_t>& reading) {
+  if (!reading) {
+    return nullptr;
+  }
+  return env->NewObject(android_bluetooth_SendQueueReading.clazz,
+                        android_bluetooth_SendQueueReading.constructor,
+                        (jint)reading->peak_packets, (jint)reading->limit_packets,
+                        (jboolean)reading->dropped, (jboolean)reading->congested,
+                        (jint)reading->window.count());
+}
+
+static void bta2dp_send_queue_reading_callback(
+        const RawAddress& bd_addr, const std::optional<btav_a2dp_send_queue_reading_t>& reading) {
+  std::shared_lock<std::shared_timed_mutex> lock(callbacks_mutex);
+  CallbackEnv sCallbackEnv(__func__);
+  if (!sCallbackEnv.valid() || mCallbacksObj == nullptr) {
+    return;
+  }
+
+  ScopedLocalRef<jbyteArray> addr = addressToJByteArray(sCallbackEnv, bd_addr);
+  ScopedLocalRef<jobject> reading_object(sCallbackEnv.get(),
+                                         newSendQueueReadingOrNull(sCallbackEnv.get(), reading));
+  sCallbackEnv->CallVoidMethod(mCallbacksObj,
+                               android_bluetooth_A2dpNativeCallback.onSendQueueReading, addr.get(),
+                               reading_object.get());
+}
+
 static btav_source_callbacks_t sBluetoothA2dpCallbacks = {
         sizeof(sBluetoothA2dpCallbacks),
         bta2dp_connection_state_callback,
@@ -491,6 +525,7 @@ static btav_source_callbacks_t sBluetoothA2dpCallbacks = {
         bta2dp_mandatory_codec_preferred_callback,
         bta2dp_audio_delay_reported_callback,
         bta2dp_encoder_bitrate_changed_callback,
+        bta2dp_send_queue_reading_callback,
 };
 
 static std::vector<btav_a2dp_codec_config_t> prepareCodecPreferences(
@@ -598,6 +633,8 @@ static void initNative(JNIEnv* env, jobject object, jint maxConnectedAudioDevice
   java_lang_Integer.clazz = (jclass)env->NewGlobalRef(env->FindClass("java/lang/Integer"));
   android_bluetooth_ReportedLdacBitrateScale.clazz = (jclass)env->NewGlobalRef(
           env->FindClass("com/android/bluetooth/a2dp/ReportedLdacBitrateScale"));
+  android_bluetooth_SendQueueReading.clazz = (jclass)env->NewGlobalRef(
+          env->FindClass("com/android/bluetooth/audioquality/aidl/SendQueueReading"));
   for (const StaticFieldRef& object : kStaticFieldRefs) {
     *object.ref = newGlobalStaticFieldRef(env, object.className, object.fieldName);
     if (*object.ref == nullptr) {
@@ -613,7 +650,8 @@ static void initNative(JNIEnv* env, jobject object, jint maxConnectedAudioDevice
       java_lang_Long.clazz == nullptr || java_lang_Integer.clazz == nullptr ||
       android_bluetooth_EncoderBitrateReadingRunning.clazz == nullptr ||
       android_bluetooth_EncoderBitrateReadingEncodedInHardware.clazz == nullptr ||
-      android_bluetooth_ReportedLdacBitrateScale.clazz == nullptr) {
+      android_bluetooth_ReportedLdacBitrateScale.clazz == nullptr ||
+      android_bluetooth_SendQueueReading.clazz == nullptr) {
     log::error("Failed to allocate Global Ref for the codec quality level classes");
     return;
   }
@@ -667,6 +705,8 @@ static void cleanupNative(JNIEnv* env, jobject /* object */) {
   java_lang_Integer.clazz = nullptr;
   env->DeleteGlobalRef(android_bluetooth_ReportedLdacBitrateScale.clazz);
   android_bluetooth_ReportedLdacBitrateScale.clazz = nullptr;
+  env->DeleteGlobalRef(android_bluetooth_SendQueueReading.clazz);
+  android_bluetooth_SendQueueReading.clazz = nullptr;
   for (const StaticFieldRef& object : kStaticFieldRefs) {
     env->DeleteGlobalRef(*object.ref);
     *object.ref = nullptr;
@@ -837,6 +877,10 @@ static jobject getLdacOffloadBitrateNative(JNIEnv* env, jobject /* object */,
                     btif_av_source_get_ldac_offload_bitrate(addressFromJByteArray(env, address)));
 }
 
+static void setSendQueueCountingNative(JNIEnv* /* env */, jclass /* clazz */, jboolean counting) {
+  btif_av_source_set_send_queue_counting(counting == JNI_TRUE);
+}
+
 int register_com_android_bluetooth_a2dp(JNIEnv* env) {
   const JNINativeMethod methods[] = {
           {"initNative",
@@ -864,6 +908,7 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
           {"getLdacOffloadBitrateNative",
            "([B)Lcom/android/bluetooth/audioquality/aidl/EncoderBitrateReading;",
            (void*)getLdacOffloadBitrateNative},
+          {"setSendQueueCounting", "(Z)V", (void*)setSendQueueCountingNative},
   };
   const int result =
           REGISTER_NATIVE_METHODS(env, "com/android/bluetooth/a2dp/A2dpNativeInterface", methods);
@@ -890,6 +935,8 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
            &android_bluetooth_A2dpNativeCallback.isMandatoryCodecPreferred},
           {"onEncoderBitrateChanged", "()V",
            &android_bluetooth_A2dpNativeCallback.onEncoderBitrateChanged},
+          {"onSendQueueReading", "([BLcom/android/bluetooth/audioquality/aidl/SendQueueReading;)V",
+           &android_bluetooth_A2dpNativeCallback.onSendQueueReading},
   };
   GET_JAVA_METHODS(env, "com/android/bluetooth/a2dp/A2dpNativeCallback", javaMethods);
 
@@ -968,6 +1015,12 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
   };
   GET_JAVA_METHODS(env, "com/android/bluetooth/a2dp/ReportedLdacBitrateScale",
                    reportedLdacBitrateScaleMethods);
+
+  const JNIJavaMethod sendQueueReadingMethods[] = {
+          {"<init>", "(IIZZI)V", &android_bluetooth_SendQueueReading.constructor},
+  };
+  GET_JAVA_METHODS(env, "com/android/bluetooth/audioquality/aidl/SendQueueReading",
+                   sendQueueReadingMethods);
 
   const JNIJavaMethod longMethods[] = {
           {"valueOf", "(J)Ljava/lang/Long;", &java_lang_Long.valueOf, true},

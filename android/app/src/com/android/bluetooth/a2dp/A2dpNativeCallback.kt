@@ -20,6 +20,7 @@ import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothCodecConfig
 import android.bluetooth.BluetoothCodecStatus
 import android.util.Log
+import com.android.bluetooth.audioquality.aidl.SendQueueReading
 import com.android.bluetooth.btservice.AdapterService
 import com.android.bluetooth.profile.NativeCallback
 import com.android.internal.annotations.VisibleForTesting
@@ -77,6 +78,10 @@ class A2dpNativeCallback(adapterService: AdapterService, private val a2dpService
 
     fun onEncoderBitrateChanged() {
         a2dpService.onEncoderBitrateChangedFromNative()
+    }
+
+    fun onSendQueueReading(address: ByteArray, reading: SendQueueReading?) {
+        a2dpService.onSendQueueReadingFromNative(getDevice(address), reading)
     }
 
     @VisibleForTesting
