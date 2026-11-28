@@ -293,29 +293,14 @@ extern struct btif_av_report_source_encoder_bitrate_changed
         btif_av_report_source_encoder_bitrate_changed;
 
 // Name: btif_av_report_source_codec_state
-// Params: const RawAddress& peer_address, const btav_a2dp_codec_config_t&
-// codec_config, const btav_a2dp_codec_quality_t&
-// quality, const std::vector<btav_a2dp_codec_config_t>&
-// codecs_local_capabilities, const std::vector<btav_a2dp_codec_config_t>&
-// codecs_selectable_capabilities Return: void
+// Params: const RawAddress& peer_address, const btav_a2dp_codec_status_t& status
+// Return: void
 struct btif_av_report_source_codec_state {
-  std::function<void(const RawAddress& peer_address, const btav_a2dp_codec_config_t& codec_config,
-                     const btav_a2dp_codec_quality_t& quality,
-                     const std::vector<btav_a2dp_codec_config_t>& codecs_local_capabilities,
-                     const std::vector<btav_a2dp_codec_config_t>& codecs_selectable_capabilities)>
-          body{[](const RawAddress& /* peer_address */,
-                  const btav_a2dp_codec_config_t& /* codec_config */,
-                  const btav_a2dp_codec_quality_t& /* quality */,
-                  const std::vector<btav_a2dp_codec_config_t>&
-                  /* codecs_local_capabilities */,
-                  const std::vector<btav_a2dp_codec_config_t>&
-                  /* codecs_selectable_capabilities */) {}};
-  void operator()(const RawAddress& peer_address, const btav_a2dp_codec_config_t& codec_config,
-                  const btav_a2dp_codec_quality_t& quality,
-                  const std::vector<btav_a2dp_codec_config_t>& codecs_local_capabilities,
-                  const std::vector<btav_a2dp_codec_config_t>& codecs_selectable_capabilities) {
-    body(peer_address, codec_config, quality, codecs_local_capabilities,
-         codecs_selectable_capabilities);
+  std::function<void(const RawAddress& peer_address, const btav_a2dp_codec_status_t& status)> body{
+          [](const RawAddress& /* peer_address */, const btav_a2dp_codec_status_t& /* status */) {
+          }};
+  void operator()(const RawAddress& peer_address, const btav_a2dp_codec_status_t& status) {
+    body(peer_address, status);
   }
 };
 extern struct btif_av_report_source_codec_state btif_av_report_source_codec_state;

@@ -443,6 +443,13 @@ struct btav_a2dp_codec_quality_t {
   std::optional<btav_a2dp_ldac_bitrate_scale_t> ldac_bitrate_scale;
 };
 
+struct btav_a2dp_codec_status_t {
+  btav_a2dp_codec_config_t codec_config;
+  btav_a2dp_codec_quality_t quality;
+  std::vector<btav_a2dp_codec_config_t> local_capabilities;
+  std::vector<btav_a2dp_codec_config_t> selectable_capabilities;
+};
+
 // The bitrate the A2DP LDAC software encoder of the phone ran at for the last packet it sent.
 struct btav_a2dp_ldac_encoder_reading_t {
   btav_a2dp_fixed_bitrate_t bitrate;

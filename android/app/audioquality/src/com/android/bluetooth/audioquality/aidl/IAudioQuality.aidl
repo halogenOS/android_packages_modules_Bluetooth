@@ -31,9 +31,13 @@ import com.android.bluetooth.audioquality.aidl.LdacBitrate;
  */
 interface IAudioQuality {
     /**
-     * Gets the audio quality of the A2DP codec device uses, or null when device does not have an
-     * A2DP codec status, when Bluetooth is off, or when the Bluetooth stack does not allow the
-     * caller.
+     * Gets the audio quality for the A2DP codec that device uses. While device is not connected,
+     * the quality comes from the codec used at the last connection, with isConnected false. The
+     * native stack builds it from the values it stored at that connection. Returns null when device
+     * has neither. That is the case before the first connection with this Bluetooth stack, after
+     * the user forgets device, while the optional codecs are off for device and the last
+     * connection used another codec than SBC, when Bluetooth is off, and when the Bluetooth stack
+     * does not allow the caller.
      */
     @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
     @nullable AudioQuality getQuality(in BluetoothDevice device, in AttributionSource attributionSource);
@@ -49,10 +53,14 @@ interface IAudioQuality {
      * While the codec applies an earlier request, SUCCESS means the level is requested with the
      * next codec report, and it is stored when the native stack accepts that request.
      * Returns ERROR_BAD_PARAMETERS when the codec now in use by device does not have the level,
-     * ERROR_PROFILE_NOT_CONNECTED when device does not have an A2DP connection,
+     * ERROR_PROFILE_NOT_CONNECTED when getQuality returns null for device,
      * ERROR_REMOTE_OPERATION_NOT_SUPPORTED when device cannot use the level, ERROR_UNKNOWN when
      * the Bluetooth stack does not accept the request, and ERROR_BLUETOOTH_NOT_ENABLED while
      * Bluetooth is off. The level is stored only with SUCCESS.
+     *
+     * While device is not connected, level must be one of the levels of the codec used at the
+     * last connection. The Bluetooth stack stores it and returns SUCCESS, and requests it when
+     * device connects with that codec. Flows emit the quality with the level at once.
      */
     @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
     int setLevel(in BluetoothDevice device, in AudioQualityLevel level, in AttributionSource attributionSource);
@@ -66,8 +74,14 @@ interface IAudioQuality {
      *
      * Returns SUCCESS once the Bluetooth stack stores the bitrate and the native stack applies it,
      * ERROR_BAD_PARAMETERS for a frame length outside LdacBitrateScale.values,
-     * ERROR_PROFILE_NOT_CONNECTED while device does not use LDAC or the native stack does not have
-     * an LDAC codec for it, and ERROR_BLUETOOTH_NOT_ENABLED while Bluetooth is off.
+     * ERROR_PROFILE_NOT_CONNECTED while the quality that getQuality returns for device does not
+     * include an LDAC bitrate, or while the native stack does not have an LDAC codec for device,
+     * and ERROR_BLUETOOTH_NOT_ENABLED while Bluetooth is off.
+     *
+     * While device is not connected and used LDAC at the last connection, the Bluetooth stack
+     * checks the bitrate against the LdacBitrateScale from that connection. It stores the bitrate
+     * and returns SUCCESS, and sets it when device connects with LDAC. Flows emit the quality with
+     * the new bitrate at once.
      */
     @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
     int setLdacBitrate(in BluetoothDevice device, in LdacBitrate bitrate, in AttributionSource attributionSource);
@@ -118,7 +132,8 @@ interface IAudioQuality {
     /**
      * Gets the flow that emits the audio quality for device, or null when the Bluetooth stack does
      * not allow the caller. The flow lasts while the caller is bound to the service, also while
-     * Bluetooth is off, and emits null while device does not have an A2DP codec status and while
+     * Bluetooth is off. It emits the quality getQuality returns for device, with isConnected
+     * false once device disconnects, and null while getQuality returns null for device and while
      * Bluetooth is off.
      */
     @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")

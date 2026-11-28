@@ -48,6 +48,8 @@ sealed class EncoderBitrateReading : Parcelable {
      */
     data object NoPacketSent : EncoderBitrateReading()
 
+    data object NotConnected : EncoderBitrateReading()
+
     override fun describeContents() = 0
 
     override fun writeToParcel(out: Parcel, flags: Int) {
@@ -58,6 +60,7 @@ sealed class EncoderBitrateReading : Parcelable {
                 is EncodedInHardware -> ParcelReadingKind.ENCODED_IN_HARDWARE
                 UnsupportedByCodec -> ParcelReadingKind.UNSUPPORTED_BY_CODEC
                 NoPacketSent -> ParcelReadingKind.NO_PACKET_SENT
+                NotConnected -> ParcelReadingKind.NOT_CONNECTED
             }.tag
         )
         when (this) {
@@ -74,7 +77,8 @@ sealed class EncoderBitrateReading : Parcelable {
             }
             NotActiveDevice,
             UnsupportedByCodec,
-            NoPacketSent -> {}
+            NoPacketSent,
+            NotConnected -> {}
         }
     }
 
@@ -101,6 +105,7 @@ sealed class EncoderBitrateReading : Parcelable {
                             )
                         ParcelReadingKind.UNSUPPORTED_BY_CODEC -> UnsupportedByCodec
                         ParcelReadingKind.NO_PACKET_SENT -> NoPacketSent
+                        ParcelReadingKind.NOT_CONNECTED -> NotConnected
                         null -> throw BadParcelableException("Unknown encoder reading kind $tag")
                     }
                 }
@@ -117,4 +122,5 @@ private enum class ParcelReadingKind(val tag: Int) {
     ENCODED_IN_HARDWARE(3),
     UNSUPPORTED_BY_CODEC(4),
     NO_PACKET_SENT(5),
+    NOT_CONNECTED(6),
 }

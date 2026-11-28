@@ -17,8 +17,6 @@
 package com.android.bluetooth.a2dp
 
 import android.bluetooth.BluetoothA2dp
-import android.bluetooth.BluetoothCodecConfig
-import android.bluetooth.BluetoothCodecStatus
 import android.util.Log
 import com.android.bluetooth.audioquality.aidl.SendQueueReading
 import com.android.bluetooth.btservice.AdapterService
@@ -48,28 +46,8 @@ class A2dpNativeCallback(adapterService: AdapterService, private val a2dpService
     }
 
     @VisibleForTesting
-    fun onCodecConfigChanged(
-        address: ByteArray,
-        newCodecConfig: BluetoothCodecConfig,
-        qualityLevels: Array<CodecQualityLevel>,
-        currentQualityMode: Long?,
-        ldacBitrateScale: ReportedLdacBitrateScale?,
-        codecsLocalCapabilities: Array<BluetoothCodecConfig>,
-        codecsSelectableCapabilities: Array<BluetoothCodecConfig>,
-    ) {
-        a2dpService.onCodecConfigChangedFromNative(
-            getDevice(address),
-            CodecStatusReport(
-                BluetoothCodecStatus(
-                    newCodecConfig,
-                    codecsLocalCapabilities.toList(),
-                    codecsSelectableCapabilities.toList(),
-                ),
-                qualityLevels.toList(),
-                currentQualityMode,
-                ldacBitrateScale,
-            ),
-        )
+    fun onCodecConfigChanged(address: ByteArray, report: CodecStatusReport) {
+        a2dpService.onCodecConfigChangedFromNative(getDevice(address), report)
     }
 
     fun onAudioDelayReported(address: ByteArray, audioDelay: Int) {

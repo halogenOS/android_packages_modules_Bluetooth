@@ -25,6 +25,7 @@ import com.android.bluetooth.audioquality.aidl.A2dpHardwareOffload
 import com.android.bluetooth.audioquality.aidl.AudioQuality
 import com.android.bluetooth.audioquality.aidl.AudioQualityLevel
 import com.android.bluetooth.audioquality.aidl.AudioQualityLevel.Bitrate
+import com.android.bluetooth.audioquality.aidl.EncoderBitrateReading
 import com.android.bluetooth.audioquality.aidl.LdacBitrate
 import com.android.bluetooth.audioquality.aidl.LdacQuality
 import com.android.bluetooth.audioquality.aidl.OffloadableCodec
@@ -37,14 +38,15 @@ private const val TAG = "AudioQualityService"
 
 /** Outcome of [AudioQualityService.setLevel]. */
 sealed interface SetLevelResult {
-    /** The device does not have an A2DP connection with a codec status. */
-    data object NotConnected : SetLevelResult
+    data object NoCodecStatus : SetLevelResult
 
     /** The codec used by the device does not have the level. */
     data object UnknownLevel : SetLevelResult
 
     /** The level was requested from the codec, with [outcome]. */
     data class Requested(val outcome: CodecConfigRequestResult) : SetLevelResult
+
+    data object StoredForNextConnection : SetLevelResult
 }
 
 /** Outcome of [AudioQualityService.requestPcmFormat]. */
@@ -69,6 +71,8 @@ enum class SetLdacBitrateResult {
      * the headset to apply it to.
      */
     STORED_NOT_APPLIED,
+
+    STORED_FOR_NEXT_CONNECTION,
 
     /** The headset does not use LDAC, so the scale to check the bitrate against is unknown. */
     NOT_USING_LDAC,
@@ -106,6 +110,14 @@ class AudioQualityService(
     /** Whether the process loaded the native library, whose calls the binder makes directly. */
     val nativeLibraryLoaded: Boolean,
 ) : CodecStatusListener, SendQueueReadingListener {
+    private data class HeadsetCodecStatus(val report: CodecStatusReport, val isConnected: Boolean)
+
+    /**
+     * Held from each read of the codec status of a headset to the store and the emit that follow
+     * it, so a level or bitrate set while the headset is not connected reaches its next connection.
+     */
+    private val codecStatusLock = Any()
+
     /** The binder of [AudioQualityBinderService] while this service is bound to it. */
     @Volatile private var binder: AudioQualityBinder? = null
 
@@ -136,38 +148,51 @@ class AudioQualityService(
         adapterService.unbindService(binderConnection)
     }
 
-    /** Gets the quality of the codec [device] uses, or null without an A2DP codec status. */
+    /**
+     * Gets the quality for the codec that [device] uses. While [device] is not connected, the
+     * quality comes from the last connection. Returns null when [device] has neither A2DP codec
+     * status.
+     */
     fun getQuality(device: BluetoothDevice): AudioQuality? {
         val a2dp = adapterService.a2dpService.getOrNull() ?: return null
-        return a2dp.getCodecStatusReport(device)?.let { readAudioQuality(a2dp, device, it) }
+        return readCodecStatus(a2dp, device)?.let { readAudioQuality(a2dp, device, it) }
     }
 
     /**
      * Stores [bitrate] as the LDAC bitrate for [device] and sets it in the native stack, while
-     * [device] uses LDAC and LDAC encodes every frame length of [bitrate].
+     * [device] uses LDAC, and LDAC encodes every frame length of [bitrate]. While [device] is not
+     * connected, the scale from the last connection limits the bitrate, and the native stack gets
+     * the bitrate when [device] connects.
      */
     fun setLdacBitrate(device: BluetoothDevice, bitrate: LdacBitrate): SetLdacBitrateResult {
-        val a2dp =
-            adapterService.a2dpService.getOrNull() ?: return SetLdacBitrateResult.NOT_USING_LDAC
-        val report = a2dp.getCodecStatusReport(device) ?: return SetLdacBitrateResult.NOT_USING_LDAC
-        val scale = report.ldacBitrateScale ?: return SetLdacBitrateResult.NOT_USING_LDAC
-        if (!bitrate.isEncodedIn(scale)) {
-            return SetLdacBitrateResult.OUTSIDE_SCALE
-        }
-        storage.setLdacBitrate(device, bitrate.toSettings())
-        val result =
-            if (applyStoredLdacBitrate(a2dp, device, scale)) {
-                SetLdacBitrateResult.APPLIED
-            } else {
-                SetLdacBitrateResult.STORED_NOT_APPLIED
+        return synchronized(codecStatusLock) {
+            val a2dp =
+                adapterService.a2dpService.getOrNull() ?: return SetLdacBitrateResult.NOT_USING_LDAC
+            val status = readCodecStatus(a2dp, device) ?: return SetLdacBitrateResult.NOT_USING_LDAC
+            val scale = status.report.ldacBitrateScale ?: return SetLdacBitrateResult.NOT_USING_LDAC
+            if (!bitrate.isEncodedIn(scale)) {
+                return SetLdacBitrateResult.OUTSIDE_SCALE
             }
-        binder?.publish(device, readAudioQuality(a2dp, device, report))
-        return result
+            storage.setLdacBitrate(device, bitrate.toSettings())
+            val result =
+                when {
+                    !status.isConnected -> SetLdacBitrateResult.STORED_FOR_NEXT_CONNECTION
+                    applyStoredLdacBitrate(a2dp, device, scale) -> SetLdacBitrateResult.APPLIED
+                    else -> SetLdacBitrateResult.STORED_NOT_APPLIED
+                }
+            binder?.publish(device, readAudioQuality(a2dp, device, status))
+            result
+        }
     }
 
-    /** Emits the quality of each headset, whose reading of the encoder bitrate can be new. */
+    /**
+     * Emits the quality of each connected headset, whose reading of the encoder bitrate can be new.
+     */
     fun onEncoderBitrateChanged() {
-        binder?.publishEach(::getQuality)
+        val a2dp = adapterService.a2dpService.getOrNull() ?: return
+        binder?.publishEachNonNull { device ->
+            readLiveCodecStatus(a2dp, device)?.let { readAudioQuality(a2dp, device, it) }
+        }
     }
 
     override fun onSendQueueReading(device: BluetoothDevice, reading: SendQueueReading?) {
@@ -182,23 +207,35 @@ class AudioQualityService(
      * Requests [level] on the codec used by [device]. The level is stored for [device] and the
      * codec unless the device cannot use it or the native stack returns an error for the request.
      * A request that waits for the codec report of an earlier request stores the level once it is
-     * sent.
+     * sent. While [device] is not connected, the Bluetooth app checks the level against the codec
+     * used at the last connection, stores it, and requests it when [device] connects with that
+     * codec.
      */
     fun setLevel(device: BluetoothDevice, level: AudioQualityLevel): SetLevelResult {
-        val a2dp = adapterService.a2dpService.getOrNull() ?: return SetLevelResult.NotConnected
-        val report = a2dp.getCodecStatusReport(device) ?: return SetLevelResult.NotConnected
-        val codecType = report.codecType ?: return SetLevelResult.NotConnected
-        // A level read before a codec change can share its mode with a level of the new codec.
-        val codecLevel =
-            report.qualityLevels.find { it.level == level } ?: return SetLevelResult.UnknownLevel
-        fun storeIfApplicable(outcome: CodecConfigRequestResult) {
-            if (outcome.keepsLevelApplicable) {
+        return synchronized(codecStatusLock) {
+            val a2dp = adapterService.a2dpService.getOrNull() ?: return SetLevelResult.NoCodecStatus
+            val status = readCodecStatus(a2dp, device) ?: return SetLevelResult.NoCodecStatus
+            val report = status.report
+            val codecType = report.codecType ?: return SetLevelResult.NoCodecStatus
+            // A level read before a codec change can share its mode with a level of the new codec.
+            val codecLevel =
+                report.qualityLevels.find { it.level == level }
+                    ?: return SetLevelResult.UnknownLevel
+            if (!status.isConnected) {
                 storage.setA2dpChosenQualityMode(device, codecType, level.qualityMode)
+                val stored = status.copy(report = report.withChosenLevel(device))
+                binder?.publish(device, readAudioQuality(a2dp, device, stored))
+                return SetLevelResult.StoredForNextConnection
             }
+            fun storeIfApplicable(outcome: CodecConfigRequestResult) {
+                if (outcome.keepsLevelApplicable) {
+                    storage.setA2dpChosenQualityMode(device, codecType, level.qualityMode)
+                }
+            }
+            val outcome = a2dp.requestQualityLevel(device, codecLevel, ::storeIfApplicable)
+            storeIfApplicable(outcome)
+            SetLevelResult.Requested(outcome)
         }
-        val outcome = a2dp.requestQualityLevel(device, codecLevel, ::storeIfApplicable)
-        storeIfApplicable(outcome)
-        return SetLevelResult.Requested(outcome)
     }
 
     /**
@@ -233,7 +270,7 @@ class AudioQualityService(
         if (!a2dp.setCodecOffloaded(codecType, offloaded)) {
             return SetCodecOffloadedResult.NOT_OFFLOADABLE
         }
-        binder?.publishEach(::getQuality)
+        publishEachQuality()
         return SetCodecOffloadedResult.APPLIED
     }
 
@@ -242,35 +279,64 @@ class AudioQualityService(
         previous: CodecStatusReport?,
         current: CodecStatusReport,
     ) {
-        // The native stack clears the level when the connection closes, and drops a request sent
-        // before the selectable codecs include the mandatory codec. So the stored level is
-        // requested on connection, when the selectable codecs change, and for a newly negotiated
-        // codec.
-        val renegotiated = previous == null || current.isRenegotiatedSince(previous)
-        if (renegotiated) {
-            requestChosenLevel(device, current)
+        synchronized(codecStatusLock) {
+            // The native stack clears the level when the connection closes, and drops a request
+            // sent before the selectable codecs include the mandatory codec. So the stored level is
+            // requested on connection, when the selectable codecs change, and for a newly
+            // negotiated codec.
+            val renegotiated = previous == null || current.isRenegotiatedSince(previous)
+            if (renegotiated) {
+                requestChosenLevel(device, current)
+            }
+            val a2dp = adapterService.a2dpService.getOrNull()
+            val ldacBitrateScale = current.ldacBitrateScale
+            if (
+                a2dp != null &&
+                    ldacBitrateScale != null &&
+                    (renegotiated || previous?.ldacBitrateScale == null)
+            ) {
+                applyStoredLdacBitrate(a2dp, device, ldacBitrateScale)
+            }
+            binder?.publish(
+                device,
+                a2dp?.let {
+                    readAudioQuality(it, device, HeadsetCodecStatus(current, isConnected = true))
+                },
+            )
         }
-        val a2dp = adapterService.a2dpService.getOrNull()
-        val ldacBitrateScale = current.ldacBitrateScale
-        if (
-            a2dp != null &&
-                ldacBitrateScale != null &&
-                (renegotiated || previous?.ldacBitrateScale == null)
-        ) {
-            applyStoredLdacBitrate(a2dp, device, ldacBitrateScale)
-        }
-        binder?.publish(device, a2dp?.let { readAudioQuality(it, device, current) })
     }
 
     override fun onDisconnected(device: BluetoothDevice) {
-        binder?.publish(device, null)
+        publishQuality(device)
     }
+
+    fun publishQuality(device: BluetoothDevice) {
+        synchronized(codecStatusLock) { binder?.publish(device, getQuality(device)) }
+    }
+
+    fun publishEachQuality() {
+        synchronized(codecStatusLock) { binder?.publishEach(::getQuality) }
+    }
+
+    private fun readCodecStatus(a2dp: A2dpService, device: BluetoothDevice): HeadsetCodecStatus? =
+        readLiveCodecStatus(a2dp, device)
+            ?: a2dp.getStoredCodecStatusReport(device)?.let {
+                HeadsetCodecStatus(it.withChosenLevel(device), isConnected = false)
+            }
+
+    private fun readLiveCodecStatus(a2dp: A2dpService, device: BluetoothDevice) =
+        a2dp.getCodecStatusReport(device)?.let { HeadsetCodecStatus(it, isConnected = true) }
+
+    private fun CodecStatusReport.withChosenLevel(device: BluetoothDevice): CodecStatusReport =
+        findChosenLevel(device)?.let { copy(currentQualityMode = it.level.qualityMode) } ?: this
+
+    private fun CodecStatusReport.findChosenLevel(device: BluetoothDevice): CodecQualityLevel? =
+        codecType?.let { storage.getA2dpChosenQualityMode(device, it) }?.let(this::findLevel)
 
     private fun requestChosenLevel(device: BluetoothDevice, report: CodecStatusReport) {
         val a2dp = adapterService.a2dpService.getOrNull() ?: return
         val codecType = report.codecType ?: return
-        val level =
-            storage.getA2dpChosenQualityMode(device, codecType)?.let(report::findLevel) ?: return
+        val level = report.findChosenLevel(device) ?: return
         // The level is stored already, so the outcome of a waiting request only goes to the log.
         val outcome = a2dp.requestQualityLevel(device, level, null)
         Log.i(
@@ -306,13 +372,15 @@ class AudioQualityService(
         storage.getLdacBitrate(device)?.toLdacBitrate(scale) ?: scale.defaultLdacBitrate
 
     /**
-     * The audio quality of [device] shown by [report] from [a2dp], or null without a codec type.
+     * The audio quality for [device] shown from [status] through [a2dp], or null when the codec
+     * type is missing.
      */
     private fun readAudioQuality(
         a2dp: A2dpService,
         device: BluetoothDevice,
-        report: CodecStatusReport,
+        status: HeadsetCodecStatus,
     ): AudioQuality? {
+        val report = status.report
         val codecType = report.codecType ?: return null
         val hardwareOffload = readHardwareOffload(a2dp)
         return AudioQuality(
@@ -328,14 +396,15 @@ class AudioQualityService(
                         scale = scale,
                         encodedInHardware = encodedInHardware,
                         encoderBitrate =
-                            if (encodedInHardware) {
-                                a2dp.getLdacOffloadBitrate(device)
-                            } else {
-                                a2dp.getLdacEncoderBitrate(device)
+                            when {
+                                !status.isConnected -> EncoderBitrateReading.NotConnected
+                                encodedInHardware -> a2dp.getLdacOffloadBitrate(device)
+                                else -> a2dp.getLdacEncoderBitrate(device)
                             },
                     )
                 }
             },
+            isConnected = status.isConnected,
         )
     }
 

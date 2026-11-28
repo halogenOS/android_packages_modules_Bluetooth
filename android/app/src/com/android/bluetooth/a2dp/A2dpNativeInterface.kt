@@ -174,6 +174,9 @@ class A2dpNativeInterface(
     fun getLdacOffloadBitrate(device: BluetoothDevice): EncoderBitrateReading =
         getLdacOffloadBitrateNative(getByteAddress(device))
 
+    fun getStoredCodecStatusReport(device: BluetoothDevice): CodecStatusReport? =
+        getStoredCodecStatusReportNative(getByteAddress(device))
+
     private fun getByteAddress(device: BluetoothDevice?): ByteArray {
         if (device == null) {
             return Util.getBytesFromAddress("00:00:00:00:00:00")
@@ -226,6 +229,8 @@ class A2dpNativeInterface(
     private external fun getLdacEncoderBitrateNative(address: ByteArray): EncoderBitrateReading
 
     private external fun getLdacOffloadBitrateNative(address: ByteArray): EncoderBitrateReading
+
+    private external fun getStoredCodecStatusReportNative(address: ByteArray): CodecStatusReport?
 
     companion object {
         /**

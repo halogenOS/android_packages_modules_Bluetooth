@@ -21,6 +21,8 @@
 
 #include <bluetooth/types/address.h>
 
+#include <optional>
+
 #include "btif/include/btif_a2dp_source.h"
 #include "stack/include/a2dp_codec_api.h"
 
@@ -102,6 +104,9 @@ btav_a2dp_ldac_encoder_bitrate_t bta_av_co_get_ldac_encoder_bitrate(const RawAdd
 // hardware offload, or the reason the reading is unavailable. The function locks the codec lock for
 // the call.
 btav_a2dp_ldac_offload_bitrate_t bta_av_co_get_ldac_offload_bitrate(const RawAddress& peer_address);
+
+std::optional<btav_a2dp_codec_status_t> bta_av_co_get_stored_codec_status(
+        const RawAddress& peer_address);
 
 // Gets the A2DP effective frame size from the current encoder.
 // Returns the effective frame size if the encoder is configured, otherwise 0.

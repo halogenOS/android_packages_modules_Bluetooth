@@ -37,6 +37,8 @@
 #include <cstring>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "audio_hal_interface/a2dp_encoding.h"
@@ -47,6 +49,7 @@
 #include "btif/include/btif_a2dp_source.h"
 #include "btif/include/btif_av.h"
 #include "btif/include/btif_av_co.h"
+#include "btif/include/btif_config.h"
 #include "device/include/device_iot_conf_defs.h"
 #include "device/include/device_iot_config.h"
 #include "include/hardware/bt_av.h"
@@ -57,6 +60,7 @@
 #include "stack/include/avdt_api.h"
 #include "stack/include/bt_hdr.h"
 #include "stack/include/bt_uuid16.h"
+#include "storage/config_keys.h"
 
 using namespace bluetooth;
 
@@ -84,6 +88,71 @@ void BtaAvCoState::Reset() {
   // TODO: b/339264791. Remove the method & usage.
   //  Pre-submit complains about codec_config not initialized.
   clearCodecConfig();
+}
+
+struct StoredSinkCodec {
+  uint8_t codec_caps[AVDT_CODEC_SIZE];
+  uint16_t mtu;
+};
+
+static void bta_av_co_store_sink_codec(const BtaAvCoPeer& peer) {
+  if (!peer.opened || peer.p_sink == nullptr) {
+    return;
+  }
+  const std::string section = peer.addr.ToString();
+  if (!btif_config_set_bin(section, BTIF_STORAGE_KEY_A2DP_CODEC_CAPABILITY, peer.p_sink->codec_caps,
+                           sizeof(peer.p_sink->codec_caps)) ||
+      !btif_config_set_int(section, BTIF_STORAGE_KEY_A2DP_MTU, peer.mtu)) {
+    log::warn("Failed to store the codec capability and MTU of {}", peer.addr);
+  }
+}
+
+static std::optional<StoredSinkCodec> bta_av_co_load_stored_sink_codec(
+        const RawAddress& peer_address) {
+  const std::string section = peer_address.ToString();
+  StoredSinkCodec stored = {};
+  size_t codec_caps_length = sizeof(stored.codec_caps);
+  int mtu = 0;
+  if (btif_config_get_bin_length(section, BTIF_STORAGE_KEY_A2DP_CODEC_CAPABILITY) !=
+              sizeof(stored.codec_caps) ||
+      !btif_config_get_bin(section, BTIF_STORAGE_KEY_A2DP_CODEC_CAPABILITY, stored.codec_caps,
+                           &codec_caps_length) ||
+      !btif_config_get_int(section, BTIF_STORAGE_KEY_A2DP_MTU, &mtu) ||
+      !std::in_range<uint16_t>(mtu)) {
+    return std::nullopt;
+  }
+  stored.mtu = static_cast<uint16_t>(mtu);
+  return stored;
+}
+
+static std::optional<btav_a2dp_codec_status_t> bta_av_co_get_source_codec_status(
+        A2dpCodecs& codecs, std::optional<uint16_t> peer_mtu) {
+  btav_a2dp_codec_status_t status = {
+          .codec_config =
+                  {
+                          .codec_type = BTAV_A2DP_CODEC_INDEX_SINK_MAX,
+                          .codec_priority = BTAV_A2DP_CODEC_PRIORITY_DISABLED,
+                          .sample_rate = BTAV_A2DP_CODEC_SAMPLE_RATE_NONE,
+                          .bits_per_sample = BTAV_A2DP_CODEC_BITS_PER_SAMPLE_NONE,
+                          .channel_mode = BTAV_A2DP_CODEC_CHANNEL_MODE_NONE,
+                          .codec_specific_1 = 0,
+                          .codec_specific_2 = 0,
+                          .codec_specific_3 = 0,
+                          .codec_specific_4 = 0,
+                  },
+  };
+  if (!codecs.getCodecConfigAndCapabilities(&status.codec_config, &status.quality,
+                                            &status.local_capabilities,
+                                            &status.selectable_capabilities)) {
+    return std::nullopt;
+  }
+  A2dpCodecConfig* current_codec = codecs.getCurrentCodecConfig();
+  A2dpLdacBitrateCodec* ldac_bitrate_codec =
+          current_codec == nullptr ? nullptr : current_codec->getLdacBitrateCodec();
+  if (ldac_bitrate_codec != nullptr) {
+    status.quality.ldac_bitrate_scale = ldac_bitrate_codec->getLdacBitrateScale(peer_mtu);
+  }
+  return status;
 }
 
 void BtaAvCo::Init(const std::vector<btav_a2dp_codec_config_t>& codec_priorities,
@@ -279,6 +348,7 @@ tA2DP_STATUS BtaAvCo::ProcessSourceGetConfig(tBTA_AV_HNDL bta_av_handle,
       // Update the selected codec
       p_peer->p_sink = peer_cache_->FindPeerSink(
               p_peer, A2DP_SourceCodecIndex(p_peer->codec_config), ContentProtectFlag());
+      bta_av_co_store_sink_codec(*p_peer);
     }
     p_sink = p_peer->p_sink;
     if (p_sink == nullptr) {
@@ -567,6 +637,7 @@ void BtaAvCo::ProcessOpen(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_add
   }
   p_peer->opened = true;
   p_peer->mtu = mtu;
+  bta_av_co_store_sink_codec(*p_peer);
 
   BtaAvCoState* reference_state = getStateFromPeer(p_peer);
   if (reference_state == nullptr) {
@@ -690,6 +761,7 @@ void BtaAvCo::UpdateMtu(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_addre
     return;
   }
   p_peer->mtu = mtu;
+  bta_av_co_store_sink_codec(*p_peer);
 }
 
 bool BtaAvCo::SetActivePeer(const RawAddress& peer_address, const uint8_t t_local_sep) {
@@ -954,45 +1026,23 @@ int BtaAvCo::GetSourceEncoderPreferredIntervalUs() {
 }
 
 bool BtaAvCo::ReportSourceCodecState(BtaAvCoPeer* p_peer) {
-  btav_a2dp_codec_config_t codec_config = {
-          .codec_type = BTAV_A2DP_CODEC_INDEX_SINK_MAX,
-          .codec_priority = BTAV_A2DP_CODEC_PRIORITY_DISABLED,
-          .sample_rate = BTAV_A2DP_CODEC_SAMPLE_RATE_NONE,
-          .bits_per_sample = BTAV_A2DP_CODEC_BITS_PER_SAMPLE_NONE,
-          .channel_mode = BTAV_A2DP_CODEC_CHANNEL_MODE_NONE,
-          .codec_specific_1 = 0,
-          .codec_specific_2 = 0,
-          .codec_specific_3 = 0,
-          .codec_specific_4 = 0,
-  };
-  btav_a2dp_codec_quality_t quality;
-  std::vector<btav_a2dp_codec_config_t> codecs_local_capabilities;
-  std::vector<btav_a2dp_codec_config_t> codecs_selectable_capabilities;
-
   log::debug("peer_address={}", p_peer->addr);
   A2dpCodecs* codecs = p_peer->GetCodecs();
   if (codecs == nullptr) {
     log::error("Peer codecs is set to null");
     return false;
   }
-  if (!codecs->getCodecConfigAndCapabilities(&codec_config, &quality, &codecs_local_capabilities,
-                                             &codecs_selectable_capabilities)) {
+  std::optional<btav_a2dp_codec_status_t> status = bta_av_co_get_source_codec_status(
+          *codecs, p_peer->opened ? std::optional<uint16_t>(p_peer->mtu) : std::nullopt);
+  if (!status) {
     log::warn(
             "Peer {} : error reporting audio source codec state: cannot get codec "
             "config and capabilities",
             p_peer->addr);
     return false;
   }
-  A2dpCodecConfig* current_codec = codecs->getCurrentCodecConfig();
-  A2dpLdacBitrateCodec* ldac_bitrate_codec =
-          current_codec == nullptr ? nullptr : current_codec->getLdacBitrateCodec();
-  if (ldac_bitrate_codec != nullptr) {
-    quality.ldac_bitrate_scale = ldac_bitrate_codec->getLdacBitrateScale(
-            p_peer->opened ? std::optional<uint16_t>(p_peer->mtu) : std::nullopt);
-  }
-  log::info("peer {} codec_config={}", p_peer->addr, codec_config.ToString());
-  btif_av_report_source_codec_state(p_peer->addr, codec_config, quality, codecs_local_capabilities,
-                                    codecs_selectable_capabilities);
+  log::info("peer {} codec_config={}", p_peer->addr, status->codec_config.ToString());
+  btif_av_report_source_codec_state(p_peer->addr, *status);
   return true;
 }
 
@@ -1126,6 +1176,7 @@ BtaAvCoSep* BtaAvCo::SelectProviderCodecConfiguration(
   // Select the codec config.
   p_peer->GetCodecs()->setCurrentCodecConfig(codec_config);
   p_peer->p_sink = p_sink;
+  bta_av_co_store_sink_codec(*p_peer);
   SaveNewCodecConfig(p_peer, provider_codec_config.codec_config, p_sink->num_protect,
                      p_sink->protect_info, AVDT_TSEP_SRC);
 
@@ -1231,6 +1282,7 @@ const BtaAvCoSep* BtaAvCo::AttemptSourceCodecSelection(const A2dpCodecConfig& co
     return nullptr;
   }
   p_peer->p_sink = p_sink;
+  bta_av_co_store_sink_codec(*p_peer);
 
   SaveNewCodecConfig(p_peer, new_codec_config, p_sink->num_protect, p_sink->protect_info,
                      AVDT_TSEP_SRC);
@@ -1404,6 +1456,7 @@ tA2DP_STATUS BtaAvCo::SetCodecOtaConfig(BtaAvCoPeer* p_peer, const uint8_t* p_ot
     log::debug("restart output for codec: {}", A2DP_CodecInfoString(result_codec_config));
 
     p_peer->p_sink = p_sink;
+    bta_av_co_store_sink_codec(*p_peer);
     SaveNewCodecConfig(p_peer, result_codec_config, num_protect, p_protect_info, t_local_sep);
   }
 
@@ -1485,6 +1538,32 @@ btav_a2dp_ldac_offload_bitrate_t bta_av_co_get_ldac_offload_bitrate(
     return btav_a2dp_ldac_reading_unavailable_t::kNoPacketSent;
   }
   return *reading;
+}
+
+std::optional<btav_a2dp_codec_status_t> bta_av_co_get_stored_codec_status(
+        const RawAddress& peer_address) {
+  std::optional<StoredSinkCodec> stored = bta_av_co_load_stored_sink_codec(peer_address);
+  if (!stored) {
+    return std::nullopt;
+  }
+
+  A2dpCodecs codecs([] {
+    std::lock_guard<std::recursive_mutex> lock(bta_av_co_cb.peer_cache_->codec_lock_);
+    return bta_av_co_cb.peer_cache_->codec_priorities_;
+  }());
+  if (!codecs.init()) {
+    log::warn("no A2DP codecs to build the stored codec status of {}", peer_address);
+    return std::nullopt;
+  }
+  uint8_t codec_config[AVDT_CODEC_SIZE];
+  if (!codecs.setPeerSinkCodecCapabilities(stored->codec_caps) ||
+      !codecs.setCodecConfig(stored->codec_caps, true /* is_capability */, codec_config,
+                             true /* select_current_codec */)) {
+    log::warn("no codec for the stored codec capability {} of {}",
+              A2DP_CodecName(stored->codec_caps), peer_address);
+    return std::nullopt;
+  }
+  return bta_av_co_get_source_codec_status(codecs, stored->mtu);
 }
 
 bool bta_av_co_audio_init(btav_a2dp_codec_index_t codec_index, AvdtpSepConfig* p_cfg) {

@@ -108,7 +108,8 @@ data class LdacBitrateScale(
 }
 
 /**
- * The LDAC part of [AudioQuality], while the headset uses LDAC over an open stream.
+ * The LDAC part of [AudioQuality], while the headset uses LDAC over an open stream or used LDAC at
+ * the last connection.
  *
  * @property bitrate the bitrate set for the headset
  * @property scale what [bitrate] can be set to

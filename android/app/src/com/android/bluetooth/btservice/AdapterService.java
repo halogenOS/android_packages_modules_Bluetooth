@@ -651,6 +651,9 @@ public class AdapterService extends Service {
                         return;
                     }
                     mRunningProfiles.add(profile);
+                    if (profile.getProfileId() == BluetoothProfile.A2DP) {
+                        mAudioQualityService.publishEachQuality();
+                    }
                     // TODO(b/228875190): GATT is assumed supported. GATT starting triggers hardware
                     // initialization. Configuring a device without GATT causes start up failures.
                     if (!(profile.getProfileId() == BluetoothProfile.GATT
@@ -1393,6 +1396,7 @@ public class AdapterService extends Service {
                 a2dpService.registerEncoderBitrateListener(
                         mAudioQualityService::onEncoderBitrateChanged);
                 a2dpService.registerSendQueueReadingListener(mAudioQualityService);
+                a2dpService.registerStoredCodecStatusListener(mAudioQualityService::publishQuality);
                 yield a2dpService;
             }
             case BluetoothProfile.A2DP_SINK -> new A2dpSinkService(this);

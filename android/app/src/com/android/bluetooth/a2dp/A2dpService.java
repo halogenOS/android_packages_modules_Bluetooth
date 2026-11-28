@@ -107,6 +107,8 @@ public class A2dpService extends ConnectableProfile {
             new ConcurrentHashMap<>();
     private final List<CodecStatusListener> mCodecStatusListeners = new CopyOnWriteArrayList<>();
     private final List<Runnable> mEncoderBitrateListeners = new CopyOnWriteArrayList<>();
+    private final List<Consumer<BluetoothDevice>> mStoredCodecStatusListeners =
+            new CopyOnWriteArrayList<>();
     private final List<SendQueueReadingListener> mSendQueueReadingListeners =
             new CopyOnWriteArrayList<>();
 
@@ -728,6 +730,30 @@ public class A2dpService extends ConnectableProfile {
         }
     }
 
+    public @Nullable CodecStatusReport getStoredCodecStatusReport(BluetoothDevice device) {
+        CodecStatusReport report = mNativeInterface.getStoredCodecStatusReport(device);
+        if (report == null) {
+            return null;
+        }
+        BluetoothCodecConfig storedCodec = report.getCodecStatus().getCodecConfig();
+        boolean nextConnectionUsesStoredCodec =
+                getOptionalCodecsEnabled(device) != BluetoothA2dp.OPTIONAL_CODECS_PREF_DISABLED
+                        || (storedCodec != null && storedCodec.isMandatoryCodec());
+        return nextConnectionUsesStoredCodec ? report : null;
+    }
+
+    /**
+     * Registers a listener that runs with each device whose bond is removed or whose optional
+     * codecs are turned on or off, which changes what {@link #getStoredCodecStatusReport} returns.
+     */
+    public void registerStoredCodecStatusListener(Consumer<BluetoothDevice> listener) {
+        mStoredCodecStatusListeners.add(requireNonNull(listener));
+    }
+
+    private void storedCodecStatusChanged(BluetoothDevice device) {
+        mStoredCodecStatusListeners.forEach(listener -> listener.accept(device));
+    }
+
     /**
      * Requests a quality level of the running codec on the connection to the device.
      *
@@ -985,6 +1011,7 @@ public class A2dpService extends ConnectableProfile {
     public void setOptionalCodecsEnabled(
             BluetoothDevice device, @OptionalCodecsPreferenceStatus int value) {
         getStorage().setA2dpOptionalCodecsEnabled(device, value);
+        storedCodecStatusChanged(device);
     }
 
     /**
@@ -1355,6 +1382,7 @@ public class A2dpService extends ConnectableProfile {
         if (bondState != BluetoothDevice.BOND_NONE) {
             return;
         }
+        storedCodecStatusChanged(device);
         synchronized (mStateMachines) {
             A2dpStateMachine sm = mStateMachines.get(device);
             if (sm == null) {

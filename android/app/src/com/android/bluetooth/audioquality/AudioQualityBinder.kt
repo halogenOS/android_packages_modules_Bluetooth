@@ -89,6 +89,9 @@ internal class AudioQualityBinder(private val context: Context) : IAudioQuality.
     fun publishEach(readQuality: (BluetoothDevice) -> AudioQuality?) =
         flows.forEach { (device, flow) -> flow.publish(readQuality(device)) }
 
+    fun publishEachNonNull(readQuality: (BluetoothDevice) -> AudioQuality?) =
+        flows.forEach { (device, flow) -> readQuality(device)?.let(flow::publish) }
+
     /** Has the native stack count while a collector collects any send queue flow. */
     private fun updateSendQueueCounting() {
         synchronized(sendQueueFlows) {
@@ -219,7 +222,7 @@ private fun IPcmFormatRequestCallback.reportDone() {
 
 private fun SetLevelResult.toStatusCode(): Int =
     when (this) {
-        SetLevelResult.NotConnected -> BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED
+        SetLevelResult.NoCodecStatus -> BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED
         SetLevelResult.UnknownLevel -> BluetoothStatusCodes.ERROR_BAD_PARAMETERS
         is SetLevelResult.Requested ->
             when (outcome) {
@@ -234,11 +237,13 @@ private fun SetLevelResult.toStatusCode(): Int =
                     BluetoothStatusCodes.ERROR_REMOTE_OPERATION_NOT_SUPPORTED
                 CodecConfigRequestResult.REJECTED_BY_STACK -> BluetoothStatusCodes.ERROR_UNKNOWN
             }
+        SetLevelResult.StoredForNextConnection -> BluetoothStatusCodes.SUCCESS
     }
 
 private fun SetLdacBitrateResult.toStatusCode(): Int =
     when (this) {
-        SetLdacBitrateResult.APPLIED -> BluetoothStatusCodes.SUCCESS
+        SetLdacBitrateResult.APPLIED,
+        SetLdacBitrateResult.STORED_FOR_NEXT_CONNECTION -> BluetoothStatusCodes.SUCCESS
         SetLdacBitrateResult.STORED_NOT_APPLIED,
         SetLdacBitrateResult.NOT_USING_LDAC -> BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED
         SetLdacBitrateResult.OUTSIDE_SCALE -> BluetoothStatusCodes.ERROR_BAD_PARAMETERS

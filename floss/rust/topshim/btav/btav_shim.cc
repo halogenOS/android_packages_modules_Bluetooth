@@ -266,13 +266,10 @@ static void audio_state_cb(const RawAddress& addr, btav_audio_state_t state) {
 }
 // Floss ignores the codec quality, because the Rust codec config callback does not have a
 // parameter for it.
-static void audio_config_cb(const RawAddress& addr, btav_a2dp_codec_config_t codec_config,
-                            btav_a2dp_codec_quality_t /* quality */,
-                            std::vector<btav_a2dp_codec_config_t> codecs_local_capabilities,
-                            std::vector<btav_a2dp_codec_config_t> codecs_selectable_capabilities) {
-  A2dpCodecConfig cfg = to_rust_codec_config(codec_config);
-  ::rust::Vec<A2dpCodecConfig> lcaps = to_rust_codec_config_vec(codecs_local_capabilities);
-  ::rust::Vec<A2dpCodecConfig> scaps = to_rust_codec_config_vec(codecs_selectable_capabilities);
+static void audio_config_cb(const RawAddress& addr, const btav_a2dp_codec_status_t& status) {
+  A2dpCodecConfig cfg = to_rust_codec_config(status.codec_config);
+  ::rust::Vec<A2dpCodecConfig> lcaps = to_rust_codec_config_vec(status.local_capabilities);
+  ::rust::Vec<A2dpCodecConfig> scaps = to_rust_codec_config_vec(status.selectable_capabilities);
   rusty::audio_config_callback(addr, cfg, lcaps, scaps);
 }
 static bool mandatory_codec_preferred_cb(const RawAddress& addr) {

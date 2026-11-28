@@ -5,6 +5,7 @@
 
 package com.android.bluetooth.a2dp
 
+import android.bluetooth.BluetoothCodecConfig
 import android.bluetooth.BluetoothCodecStatus
 import com.android.bluetooth.audioquality.aidl.LdacFrameBitrates
 import com.android.bluetooth.audioquality.aidl.LdacFrameLength
@@ -24,7 +25,26 @@ data class CodecStatusReport(
     val qualityLevels: List<CodecQualityLevel>,
     val currentQualityMode: Long?,
     val ldacBitrateScale: ReportedLdacBitrateScale?,
-)
+) {
+    constructor(
+        codecConfig: BluetoothCodecConfig,
+        qualityLevels: Array<CodecQualityLevel>,
+        currentQualityMode: Long?,
+        ldacBitrateScale: ReportedLdacBitrateScale?,
+        codecsLocalCapabilities: Array<BluetoothCodecConfig>,
+        codecsSelectableCapabilities: Array<BluetoothCodecConfig>,
+    ) : this(
+        codecStatus =
+            BluetoothCodecStatus(
+                codecConfig,
+                codecsLocalCapabilities.toList(),
+                codecsSelectableCapabilities.toList(),
+            ),
+        qualityLevels = qualityLevels.toList(),
+        currentQualityMode = currentQualityMode,
+        ldacBitrateScale = ldacBitrateScale,
+    )
+}
 
 /**
  * What the LDAC bitrate of a connection can be set to, as the native stack reports it from libldac.

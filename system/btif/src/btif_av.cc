@@ -3190,16 +3190,12 @@ void btif_av_report_source_send_queue_reading(
   }
 }
 
-void btif_av_report_source_codec_state(
-        const RawAddress& peer_address, const btav_a2dp_codec_config_t& codec_config,
-        const btav_a2dp_codec_quality_t& quality,
-        const std::vector<btav_a2dp_codec_config_t>& codecs_local_capabilities,
-        const std::vector<btav_a2dp_codec_config_t>& codecs_selectable_capabilities) {
+void btif_av_report_source_codec_state(const RawAddress& peer_address,
+                                       const btav_a2dp_codec_status_t& status) {
   log::debug("peer={}", peer_address);
   if (btif_av_source.Enabled()) {
-    do_in_jni_thread(base::BindOnce(btif_av_source.Callbacks()->audio_config_cb, peer_address,
-                                    codec_config, quality, codecs_local_capabilities,
-                                    codecs_selectable_capabilities));
+    do_in_jni_thread(
+            base::BindOnce(btif_av_source.Callbacks()->audio_config_cb, peer_address, status));
   }
 }
 
@@ -3960,6 +3956,23 @@ btav_a2dp_ldac_offload_bitrate_t btif_av_source_get_ldac_offload_bitrate(
     return btav_a2dp_ldac_reading_unavailable_t::kNotActivePeer;
   }
   return bta_av_co_get_ldac_offload_bitrate(peer_address);
+}
+
+std::optional<btav_a2dp_codec_status_t> btif_av_source_get_stored_codec_status(
+        const RawAddress& peer_address) {
+  std::promise<std::optional<btav_a2dp_codec_status_t>> status_promise;
+  std::future<std::optional<btav_a2dp_codec_status_t>> status_future = status_promise.get_future();
+  const BtStatus posted = do_in_main_thread(base::BindOnce(
+          [](const RawAddress& peer_address,
+             std::promise<std::optional<btav_a2dp_codec_status_t>> status_promise) {
+            status_promise.set_value(bta_av_co_get_stored_codec_status(peer_address));
+          },
+          peer_address, std::move(status_promise)));
+  if (!posted) {
+    log::warn("Failed to get the stored codec status of {}: {}", peer_address, posted.toString());
+    return std::nullopt;
+  }
+  return status_future.get();
 }
 
 RawAddress btif_av_source_active_peer(void) { return btif_av_source.ActivePeer(); }

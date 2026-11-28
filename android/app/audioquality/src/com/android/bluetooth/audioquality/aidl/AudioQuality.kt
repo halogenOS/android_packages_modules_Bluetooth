@@ -20,7 +20,11 @@ import android.os.Parcelable
  *   by none of its levels, such as the default of the codec before a level is chosen
  * @property hardwareOffload which codecs are encoded in hardware offload by the phone. The choice
  *   applies to every headset.
- * @property ldac the LDAC bitrate of the headset, while it uses LDAC over an open stream
+ * @property ldac the LDAC bitrate while the headset uses LDAC over an open stream, or the bitrate
+ *   it used at the last connection while it is not connected
+ * @property isConnected whether the headset is connected. While it is not, the quality comes from
+ *   the codec used at the last connection. The level and the LDAC bitrate that the Bluetooth stack
+ *   stored apply when the headset connects again.
  */
 data class AudioQuality(
     val codecType: BluetoothCodecType,
@@ -28,6 +32,7 @@ data class AudioQuality(
     val currentLevel: AudioQualityLevel?,
     val hardwareOffload: A2dpHardwareOffload,
     val ldac: LdacQuality?,
+    val isConnected: Boolean,
 ) : Parcelable {
     override fun describeContents() = 0
 
@@ -37,6 +42,7 @@ data class AudioQuality(
         out.writeTypedObject(currentLevel, flags)
         hardwareOffload.writeToParcel(out, flags)
         out.writeTypedObject(ldac, flags)
+        out.writeBoolean(isConnected)
     }
 
     companion object {
@@ -51,6 +57,7 @@ data class AudioQuality(
                         currentLevel = source.readTypedObject(AudioQualityLevel.CREATOR),
                         hardwareOffload = A2dpHardwareOffload.CREATOR.createFromParcel(source),
                         ldac = source.readTypedObject(LdacQuality.CREATOR),
+                        isConnected = source.readBoolean(),
                     )
 
                 override fun newArray(size: Int) = arrayOfNulls<AudioQuality>(size)
