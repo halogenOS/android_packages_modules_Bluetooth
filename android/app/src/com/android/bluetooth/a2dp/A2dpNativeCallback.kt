@@ -54,8 +54,8 @@ class A2dpNativeCallback(adapterService: AdapterService, private val a2dpService
         a2dpService.onAudioDelayReportedFromNative(getDevice(address), audioDelay)
     }
 
-    fun onEncoderBitrateChanged() {
-        a2dpService.onEncoderBitrateChangedFromNative()
+    fun onEncoderBitrateChanged(address: ByteArray) {
+        a2dpService.notifyEncoderBitrateListeners(getDevice(address))
     }
 
     fun onSendQueueReading(address: ByteArray, reading: SendQueueReading?) {

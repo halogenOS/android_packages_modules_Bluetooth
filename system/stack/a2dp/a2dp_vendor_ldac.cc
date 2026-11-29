@@ -362,11 +362,10 @@ std::optional<btav_a2dp_ldac_bitrate_t> A2dpCodecConfigLdacBase::ldacBitrateOrDe
 // The bitrate of hardware offload, which the HAL encodes at.
 int A2dpCodecConfigLdacBase::getTrackBitRate() const {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
-  std::optional<btav_a2dp_ldac_bitrate_t> bitrate = ldacBitrateOrDefault();
-  if (!bitrate) {
+  if (!session_ldac_bitrate_) {
     return -1;
   }
-  return ldacQualityModeBitRate(A2DP_LdacOffloadQualityMode(*bitrate),
+  return ldacQualityModeBitRate(A2DP_LdacOffloadQualityMode(*session_ldac_bitrate_),
                                 A2DP_GetTrackSampleRate(ota_codec_config_.data()));
 }
 
@@ -620,9 +619,15 @@ std::optional<btav_a2dp_ldac_bitrate_t> A2dpCodecConfigLdacSource::getLdacBitrat
   return ldacBitrateOrDefault();
 }
 
-std::optional<btav_a2dp_ldac_bitrate_t> A2dpCodecConfigLdacSource::getLdacBitrateForNewSession() {
+bool A2dpCodecConfigLdacSource::recordSessionLdacBitrate() {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
+  std::optional<btav_a2dp_ldac_offload_reading_t> previous_reading = getOffloadReading();
   session_ldac_bitrate_ = ldacBitrateOrDefault();
+  return getOffloadReading() != previous_reading;
+}
+
+std::optional<btav_a2dp_ldac_bitrate_t> A2dpCodecConfigLdacSource::getSessionLdacBitrate() const {
+  std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
   return session_ldac_bitrate_;
 }
 

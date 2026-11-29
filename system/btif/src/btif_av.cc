@@ -3171,9 +3171,18 @@ static void btif_report_audio_delay(const RawAddress& peer_address, int delay) {
   }
 }
 
-void btif_av_report_source_encoder_bitrate_changed() {
+void btif_av_report_source_encoder_bitrate_changed(const RawAddress& peer_address) {
   if (btif_av_source.Enabled()) {
-    do_in_jni_thread(base::BindOnce(btif_av_source.Callbacks()->encoder_bitrate_changed_cb));
+    do_in_jni_thread(
+            base::BindOnce(btif_av_source.Callbacks()->encoder_bitrate_changed_cb, peer_address));
+  }
+}
+
+void btif_av_source_record_ldac_session_bitrate_and_report_offload_reading_change(
+        const RawAddress& peer_address, A2dpCodecConfig& a2dp_codec_config) {
+  A2dpLdacBitrateCodec* ldac_bitrate_codec = a2dp_codec_config.getLdacBitrateCodec();
+  if (ldac_bitrate_codec != nullptr && ldac_bitrate_codec->recordSessionLdacBitrate()) {
+    btif_av_report_source_encoder_bitrate_changed(peer_address);
   }
 }
 

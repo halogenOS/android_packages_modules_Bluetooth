@@ -310,6 +310,11 @@ void A2dpCodecConfig::setCodecPriority(btav_a2dp_codec_priority_t /* codec_prior
   inc_func_call_count(__func__);
 }
 void A2dpCodecConfig::setDefaultCodecPriority() { inc_func_call_count(__func__); }
+std::optional<btav_a2dp_ldac_bitrate_t> a2dp_get_session_ldac_bitrate(
+        A2dpCodecConfig& /* a2dp_codec_config */) {
+  inc_func_call_count(__func__);
+  return std::nullopt;
+}
 void A2dpCodecs::debug_codec_dump(int /* fd */) { inc_func_call_count(__func__); }
 void A2dpCodecConfigExt::setCodecConfig(
         btav_a2dp_codec_config_t /*codec_parameters*/,

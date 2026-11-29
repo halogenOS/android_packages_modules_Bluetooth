@@ -104,7 +104,8 @@ public class A2dpService extends ConnectableProfile {
     private final ConcurrentMap<BluetoothDevice, A2dpStateMachine> mStateMachines =
             new ConcurrentHashMap<>();
     private final List<CodecStatusListener> mCodecStatusListeners = new CopyOnWriteArrayList<>();
-    private final List<Runnable> mEncoderBitrateListeners = new CopyOnWriteArrayList<>();
+    private final List<Consumer<BluetoothDevice>> mEncoderBitrateListeners =
+            new CopyOnWriteArrayList<>();
     private final List<Consumer<BluetoothDevice>> mStoredCodecStatusListeners =
             new CopyOnWriteArrayList<>();
     private final List<SendQueueReadingListener> mSendQueueReadingListeners =
@@ -456,7 +457,9 @@ public class A2dpService extends ConnectableProfile {
 
             synchronized (mStateMachines) {
                 // Make sure the Active device in native layer is set to null and audio is off
-                if (!mNativeInterface.setActiveDevice(null)) {
+                boolean removedInNative = mNativeInterface.setActiveDevice(null);
+                postEncoderBitrateChanged(previousActiveDevice);
+                if (!removedInNative) {
                     Log.w(
                             TAG,
                             "setActiveDevice(null): Cannot remove active device in native "
@@ -550,7 +553,11 @@ public class A2dpService extends ConnectableProfile {
 
             BluetoothDevice newActiveDevice = null;
             synchronized (mStateMachines) {
-                if (!mNativeInterface.setActiveDevice(device)) {
+                boolean activeInNative = mNativeInterface.setActiveDevice(device);
+                if (previousActiveDevice != null) {
+                    postEncoderBitrateChanged(previousActiveDevice);
+                }
+                if (!activeInNative) {
                     Log.e(
                             TAG,
                             "setActiveDevice("
@@ -568,6 +575,7 @@ public class A2dpService extends ConnectableProfile {
                 }
                 newActiveDevice = mActiveDevice;
             }
+            postEncoderBitrateChanged(newActiveDevice);
 
             // Tasks of Bluetooth are done, and now restore the AudioManager side.
             int rememberedVolume = -1;
@@ -834,15 +842,24 @@ public class A2dpService extends ConnectableProfile {
     }
 
     /**
-     * Registers a listener that runs each time the bitrate {@link #getLdacEncoderBitrate} reads
-     * changes.
+     * Registers a listener that runs with each device for which the reading of {@link
+     * #getLdacEncoderBitrate} or {@link #getLdacOffloadBitrate} changes.
      */
-    public void registerEncoderBitrateListener(Runnable listener) {
+    public void registerEncoderBitrateListener(Consumer<BluetoothDevice> listener) {
         mEncoderBitrateListeners.add(requireNonNull(listener));
     }
 
-    void onEncoderBitrateChangedFromNative() {
-        mEncoderBitrateListeners.forEach(Runnable::run);
+    void notifyEncoderBitrateListeners(BluetoothDevice device) {
+        mEncoderBitrateListeners.forEach(listener -> listener.accept(device));
+    }
+
+    /**
+     * Runs the encoder bitrate listeners on the A2DP thread for {@code device}, which becomes or
+     * stops being the active device. The caller may hold {@code mStateMachines}, which the
+     * listeners take.
+     */
+    private void postEncoderBitrateChanged(BluetoothDevice device) {
+        mHandler.post(() -> notifyEncoderBitrateListeners(device));
     }
 
     /**

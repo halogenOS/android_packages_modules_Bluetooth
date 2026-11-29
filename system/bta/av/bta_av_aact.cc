@@ -3314,6 +3314,8 @@ static void bta_av_offload_codec_builder(tBTA_AV_SCB* p_scb, tBT_A2DP_OFFLOAD* p
       break;
   }
   p_a2dp_offload->ch_mode = A2DP_GetTrackChannelCount(p_scb->cfg.codec_info);
+  btif_av_source_record_ldac_session_bitrate_and_report_offload_reading_change(p_scb->PeerAddress(),
+                                                                               *CodecConfig);
   p_a2dp_offload->encoded_audio_bitrate = CodecConfig->getTrackBitRate();
   if (!CodecConfig->getCodecSpecificConfig(p_a2dp_offload)) {
     log::error("not a valid codec info");

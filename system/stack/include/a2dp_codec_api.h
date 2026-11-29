@@ -39,6 +39,7 @@
 #include "stack/include/avdt_api.h"
 #include "stack/include/bt_hdr.h"
 
+class A2dpCodecConfig;
 class tBT_A2DP_OFFLOAD;
 
 typedef uint32_t tA2DP_SAMPLE_RATE;
@@ -52,6 +53,7 @@ typedef struct {
   bool is_peer_edr;          // True if the A2DP peer supports EDR
   bool peer_supports_3mbps;  // True if the A2DP peer supports 3 Mbps EDR
   uint16_t peer_mtu;         // MTU of the A2DP peer
+  RawAddress peer_address;
 } tA2DP_ENCODER_INIT_PEER_PARAMS;
 
 // The part of the LDAC source codec that sets the bitrate LDAC runs at for the peer of the codec.
@@ -65,10 +67,15 @@ public:
   // nothing while none is set and the codec does not have a valid config.
   virtual std::optional<btav_a2dp_ldac_bitrate_t> getLdacBitrate() const = 0;
 
-  // Gets the bitrate set for the peer for an audio HAL session that starts, and records it as the
-  // bitrate the session runs at, or nothing while none is set and the codec does not have a valid
-  // config.
-  virtual std::optional<btav_a2dp_ldac_bitrate_t> getLdacBitrateForNewSession() = 0;
+  // Records the bitrate getLdacBitrate() gets as the bitrate of an audio HAL session that starts.
+  // Returns whether the hardware offload reading changes with it. A caller that starts a session
+  // calls it before it reads the bitrate of the session through getSessionLdacBitrate(),
+  // getTrackBitRate() or getCodecSpecificConfig().
+  virtual bool recordSessionLdacBitrate() = 0;
+
+  // Gets the bitrate the last audio HAL session with the peer runs at, or nothing while a session
+  // has not started or started without a bitrate.
+  virtual std::optional<btav_a2dp_ldac_bitrate_t> getSessionLdacBitrate() const = 0;
 
   // Gets which values the bitrate accepts for the stream, with the link limit of a link with the
   // AVDTP MTU |peer_mtu| while the stream is open, or nothing while the codec does not have a valid
@@ -87,6 +94,9 @@ public:
 protected:
   ~A2dpLdacBitrateCodec() = default;
 };
+
+std::optional<btav_a2dp_ldac_bitrate_t> a2dp_get_session_ldac_bitrate(
+        A2dpCodecConfig& a2dp_codec_config);
 
 class A2dpCodecConfig {
   friend class A2dpCodecs;

@@ -373,6 +373,7 @@ void a2dp_vendor_ldac_encoder_cleanup(void) {
   if (a2dp_ldac_encoder_cb.has_ldac_handle) {
     ldacBT_free_handle(a2dp_ldac_encoder_cb.ldac_handle);
   }
+  RawAddress peer_address = a2dp_ldac_encoder_cb.peer_params.peer_address;
   memset(&a2dp_ldac_encoder_cb, 0, sizeof(a2dp_ldac_encoder_cb));
   bool had_reading;
   {
@@ -381,7 +382,7 @@ void a2dp_vendor_ldac_encoder_cleanup(void) {
     shared_state = {};
   }
   if (had_reading) {
-    btif_av_report_source_encoder_bitrate_changed();
+    btif_av_report_source_encoder_bitrate_changed(peer_address);
   }
 }
 
@@ -489,7 +490,7 @@ static void a2dp_ldac_record_bitrate() {
     std::lock_guard<std::mutex> lock(shared_state_mutex);
     shared_state.reading = reading;
   }
-  btif_av_report_source_encoder_bitrate_changed();
+  btif_av_report_source_encoder_bitrate_changed(a2dp_ldac_encoder_cb.peer_params.peer_address);
 }
 
 void a2dp_vendor_ldac_feeding_reset(void) {

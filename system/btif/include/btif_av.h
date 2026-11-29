@@ -33,6 +33,8 @@
 #include "bta/include/bta_av_api.h"
 #include "include/hardware/bt_av.h"
 
+class A2dpCodecConfig;
+
 /** Callback for connection state change.
  *  state will have one of the values from btav_connection_state_t
  */
@@ -71,11 +73,11 @@ typedef bool (*btav_mandatory_codec_preferred_callback)(const RawAddress& bd_add
  */
 typedef void (*btav_audio_delay_reported_callback)(const RawAddress& bd_addr, int delay);
 
-/** Callback for a change of the bitrate the software encoder runs at, which
- *  btif_av_source_get_ldac_encoder_bitrate reads.
+/** Callback that reports a change of the bitrate that
+ *  btif_av_source_get_ldac_encoder_bitrate returns for the peer bd_addr.
  *  Used only for the A2DP Source interface.
  */
-typedef void (*btav_encoder_bitrate_changed_callback)();
+typedef void (*btav_encoder_bitrate_changed_callback)(const RawAddress& bd_addr);
 
 /** Callback for the send queue reading of each window of the software encoder
  *  stream to the active peer bd_addr, while btif_av_source_set_send_queue_counting
@@ -140,8 +142,9 @@ btav_a2dp_ldac_offload_bitrate_t btif_av_source_get_ldac_offload_bitrate(
 // Waits for the stack main thread, so a caller on that thread never returns.
 std::optional<btav_a2dp_codec_status_t> btif_av_source_get_stored_codec_status(
         const RawAddress& peer_address);
-// Tells the A2DP source callbacks that the bitrate the software encoder runs at changed.
-void btif_av_report_source_encoder_bitrate_changed();
+void btif_av_report_source_encoder_bitrate_changed(const RawAddress& peer_address);
+void btif_av_source_record_ldac_session_bitrate_and_report_offload_reading_change(
+        const RawAddress& peer_address, A2dpCodecConfig& a2dp_codec_config);
 // Turns on or off the counting of the send queue readings that the A2DP source callbacks get. The
 // choice holds while the process runs, also while A2DP does not.
 void btif_av_source_set_send_queue_counting(bool counting);

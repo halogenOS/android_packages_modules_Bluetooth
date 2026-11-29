@@ -99,6 +99,10 @@ std::vector<std::function<void(FuzzedDataProvider*)>> a2dp_codec_config_operatio
             return;
           }
 
+          if (A2dpLdacBitrateCodec* ldac_bitrate_codec = codec_config->getLdacBitrateCodec()) {
+            [[maybe_unused]] bool offload_reading_change_has_no_listener_in_fuzzer =
+                    ldac_bitrate_codec->recordSessionLdacBitrate();
+          }
           tBT_A2DP_OFFLOAD a2dp_offload = generateArbitrarytA2dpOffload(fdp);
           codec_config->getCodecSpecificConfig(&a2dp_offload);
         },

@@ -48,6 +48,9 @@ protected:
 
   std::optional<btav_a2dp_ldac_bitrate_t> ldac_bitrate_;  // Guarded by codec_mutex_
 
+  // The bitrate the last audio HAL session runs at. Guarded by codec_mutex_.
+  std::optional<btav_a2dp_ldac_bitrate_t> session_ldac_bitrate_;
+
 private:
   [[maybe_unused]] bool is_source_;  // True if local is Source
 };
@@ -61,7 +64,8 @@ public:
   A2dpLdacBitrateCodec* getLdacBitrateCodec() override;
   void setLdacBitrate(const btav_a2dp_ldac_bitrate_t& bitrate) override;
   std::optional<btav_a2dp_ldac_bitrate_t> getLdacBitrate() const override;
-  std::optional<btav_a2dp_ldac_bitrate_t> getLdacBitrateForNewSession() override;
+  bool recordSessionLdacBitrate() override;
+  std::optional<btav_a2dp_ldac_bitrate_t> getSessionLdacBitrate() const override;
   std::optional<btav_a2dp_ldac_bitrate_scale_t> getLdacBitrateScale(
           std::optional<uint16_t> peer_mtu) const override;
   std::optional<btav_a2dp_ldac_encoder_reading_t> getEncoderReading() const override;
@@ -70,9 +74,6 @@ public:
 private:
   bool useRtpHeaderMarkerBit() const override;
   void debug_codec_dump(int fd) override;
-
-  // The bitrate the last audio HAL session runs at. Guarded by codec_mutex_.
-  std::optional<btav_a2dp_ldac_bitrate_t> session_ldac_bitrate_;
 };
 
 // Checks whether the codec capabilities contain a valid A2DP LDAC Source

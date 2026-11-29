@@ -464,6 +464,8 @@ struct btav_a2dp_ldac_offload_reading_t {
   btav_a2dp_ldac_rate_family_t rate_family;
   // Unset while hardware offload runs its adaptive mode.
   std::optional<btav_a2dp_ldac_offload_level_t> offload_level;
+
+  bool operator==(const btav_a2dp_ldac_offload_reading_t&) const = default;
 };
 
 // Why the phone does not return an LDAC bitrate reading for a peer.

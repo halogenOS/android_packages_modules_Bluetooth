@@ -243,6 +243,15 @@ int A2dpCodecConfig::getTrackBitRate() const {
   return -1;
 }
 
+std::optional<btav_a2dp_ldac_bitrate_t> a2dp_get_session_ldac_bitrate(
+        A2dpCodecConfig& a2dp_codec_config) {
+  A2dpLdacBitrateCodec* ldac_bitrate_codec = a2dp_codec_config.getLdacBitrateCodec();
+  if (ldac_bitrate_codec == nullptr) {
+    return std::nullopt;
+  }
+  return ldac_bitrate_codec->getSessionLdacBitrate();
+}
+
 bool A2dpCodecConfig::getCodecSpecificConfig(tBT_A2DP_OFFLOAD* p_a2dp_offload) {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
 
@@ -280,10 +289,8 @@ bool A2dpCodecConfig::getCodecSpecificConfig(tBT_A2DP_OFFLOAD* p_a2dp_offload) {
       p_a2dp_offload->codec_info[4] = (codec_id & 0x000000FF);
       p_a2dp_offload->codec_info[5] = (codec_id & 0x0000FF00) >> 8;
       if (vendor_id == A2DP_LDAC_VENDOR_ID && codec_id == A2DP_LDAC_CODEC_ID) {
-        A2dpLdacBitrateCodec* ldac_bitrate_codec = getLdacBitrateCodec();
         std::optional<btav_a2dp_ldac_bitrate_t> session_bitrate =
-                ldac_bitrate_codec == nullptr ? std::nullopt
-                                              : ldac_bitrate_codec->getLdacBitrateForNewSession();
+                a2dp_get_session_ldac_bitrate(*this);
         if (!session_bitrate) {
           log::error("LDAC codec config without the LDAC bitrate of the session");
           return false;

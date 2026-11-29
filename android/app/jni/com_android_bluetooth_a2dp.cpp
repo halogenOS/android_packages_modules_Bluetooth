@@ -508,15 +508,16 @@ static void bta2dp_audio_delay_reported_callback(const RawAddress& bd_addr, int 
                                addr.get(), (jint)delay);
 }
 
-static void bta2dp_encoder_bitrate_changed_callback() {
+static void bta2dp_encoder_bitrate_changed_callback(const RawAddress& bd_addr) {
   std::shared_lock<std::shared_timed_mutex> lock(callbacks_mutex);
   CallbackEnv sCallbackEnv(__func__);
   if (!sCallbackEnv.valid() || mCallbacksObj == nullptr) {
     return;
   }
 
-  sCallbackEnv->CallVoidMethod(mCallbacksObj,
-                               android_bluetooth_A2dpNativeCallback.onEncoderBitrateChanged);
+  ScopedLocalRef<jbyteArray> addr = addressToJByteArray(sCallbackEnv, bd_addr);
+  sCallbackEnv->CallVoidMethod(
+          mCallbacksObj, android_bluetooth_A2dpNativeCallback.onEncoderBitrateChanged, addr.get());
 }
 
 static jobject newSendQueueReadingOrNull(
@@ -994,7 +995,7 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
            &android_bluetooth_A2dpNativeCallback.onAudioDelayReported},
           {"isMandatoryCodecPreferred", "([B)Z",
            &android_bluetooth_A2dpNativeCallback.isMandatoryCodecPreferred},
-          {"onEncoderBitrateChanged", "()V",
+          {"onEncoderBitrateChanged", "([B)V",
            &android_bluetooth_A2dpNativeCallback.onEncoderBitrateChanged},
           {"onSendQueueReading", "([BLcom/android/bluetooth/audioquality/aidl/SendQueueReading;)V",
            &android_bluetooth_A2dpNativeCallback.onSendQueueReading},

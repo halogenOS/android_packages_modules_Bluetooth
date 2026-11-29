@@ -12,9 +12,16 @@ import android.os.Parcelable
 /**
  * The LDAC bitrate the phone encodes at for a headset: read from the software encoder after the
  * last packet it sent, or the level of a hardware offload session, or why the reading is
- * unavailable. [LdacQuality.encoderBitrate] contains it.
+ * unavailable. [IEncoderBitrateFlow] emits it for each headset.
  */
 sealed class EncoderBitrateReading : Parcelable {
+    /**
+     * The rate family of the stream the phone encodes for the headset, or null while the phone does
+     * not encode a stream for the headset.
+     */
+    open val rateFamily: LdacRateFamily?
+        get() = null
+
     /**
      * The software encoder runs at [bitrate] for a stream at [sampleRateHz], with the bitrate of
      * [rateFamily].
@@ -22,7 +29,7 @@ sealed class EncoderBitrateReading : Parcelable {
     data class Running(
         val bitrate: AudioQualityLevel.Bitrate.Fixed,
         val sampleRateHz: Int,
-        val rateFamily: LdacRateFamily,
+        override val rateFamily: LdacRateFamily,
     ) : EncoderBitrateReading()
 
     /** The headset is not the active device, and the phone encodes for the active device only. */
@@ -35,7 +42,7 @@ sealed class EncoderBitrateReading : Parcelable {
      */
     data class EncodedInHardware(
         val sampleRateHz: Int,
-        val rateFamily: LdacRateFamily,
+        override val rateFamily: LdacRateFamily,
         val offloadLevel: LdacOffloadLevel?,
     ) : EncoderBitrateReading()
 

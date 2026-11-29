@@ -283,14 +283,28 @@ struct btif_av_peer_supports_3mbps {
 extern struct btif_av_peer_supports_3mbps btif_av_peer_supports_3mbps;
 
 // Name: btif_av_report_source_encoder_bitrate_changed
-// Params: void
+// Params: const RawAddress& peer_address
 // Return: void
 struct btif_av_report_source_encoder_bitrate_changed {
-  std::function<void(void)> body{[](void) {}};
-  void operator()(void) { body(); }
+  std::function<void(const RawAddress& peer_address)> body{
+          [](const RawAddress& /* peer_address */) {}};
+  void operator()(const RawAddress& peer_address) { body(peer_address); }
 };
 extern struct btif_av_report_source_encoder_bitrate_changed
         btif_av_report_source_encoder_bitrate_changed;
+
+// Name: btif_av_source_record_ldac_session_bitrate_and_report_offload_reading_change
+// Params: const RawAddress& peer_address, A2dpCodecConfig& a2dp_codec_config
+// Return: void
+struct btif_av_source_record_ldac_session_bitrate_and_report_offload_reading_change {
+  std::function<void(const RawAddress& peer_address, A2dpCodecConfig& a2dp_codec_config)> body{
+          [](const RawAddress& /* peer_address */, A2dpCodecConfig& /* a2dp_codec_config */) {}};
+  void operator()(const RawAddress& peer_address, A2dpCodecConfig& a2dp_codec_config) {
+    body(peer_address, a2dp_codec_config);
+  }
+};
+extern struct btif_av_source_record_ldac_session_bitrate_and_report_offload_reading_change
+        btif_av_source_record_ldac_session_bitrate_and_report_offload_reading_change;
 
 // Name: btif_av_report_source_codec_state
 // Params: const RawAddress& peer_address, const btav_a2dp_codec_status_t& status

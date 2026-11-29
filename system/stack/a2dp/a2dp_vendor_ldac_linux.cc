@@ -82,7 +82,9 @@ std::optional<btav_a2dp_ldac_bitrate_t> A2dpCodecConfigLdacSource::getLdacBitrat
   return std::nullopt;
 }
 
-std::optional<btav_a2dp_ldac_bitrate_t> A2dpCodecConfigLdacSource::getLdacBitrateForNewSession() {
+bool A2dpCodecConfigLdacSource::recordSessionLdacBitrate() { return false; }
+
+std::optional<btav_a2dp_ldac_bitrate_t> A2dpCodecConfigLdacSource::getSessionLdacBitrate() const {
   return std::nullopt;
 }
 

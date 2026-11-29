@@ -24,6 +24,7 @@ import com.android.bluetooth.audioquality.aidl.AudioQuality
 import com.android.bluetooth.audioquality.aidl.AudioQualityLevel
 import com.android.bluetooth.audioquality.aidl.IAudioQuality
 import com.android.bluetooth.audioquality.aidl.IAudioQualityFlow
+import com.android.bluetooth.audioquality.aidl.IEncoderBitrateFlow
 import com.android.bluetooth.audioquality.aidl.IPcmFormatRequestCallback
 import com.android.bluetooth.audioquality.aidl.ISendQueueFlow
 import com.android.bluetooth.audioquality.aidl.LdacBitrate
@@ -48,7 +49,9 @@ internal class AudioQualityBinder(private val context: Context) : IAudioQuality.
     /** The service of the running Bluetooth stack, or null while the stack is off. */
     @Volatile private var service: AudioQualityService? = null
 
-    private val flows = ConcurrentHashMap<BluetoothDevice, AudioQualityFlow>()
+    val qualityFlows = HeadsetFlows(::AudioQualityFlow, AudioQualityFlow::publish)
+
+    val encoderBitrateFlows = HeadsetFlows(::EncoderBitrateFlow, EncoderBitrateFlow::publish)
 
     /** The send queue flow for each headset a caller got one for. */
     val sendQueueFlows = ConcurrentHashMap<BluetoothDevice, SendQueueFlow>()
@@ -63,34 +66,21 @@ internal class AudioQualityBinder(private val context: Context) : IAudioQuality.
      */
     fun attach(service: AudioQualityService) {
         this.service = service
-        publishEach(service::getQuality)
+        qualityFlows.publishEach(service::getQuality)
+        encoderBitrateFlows.publishEach(service::getEncoderBitrate)
         synchronized(sendQueueFlows) { applySendQueueCounting() }
     }
 
     /** Ends the calls to the service of the Bluetooth stack that stops. Every flow emits null. */
     fun detach() {
         service = null
-        publishEach { null }
+        qualityFlows.publishEach { null }
+        encoderBitrateFlows.publishEach { null }
         endSendQueueReadings()
     }
 
     /** Emits null to every send queue flow, as no headset gets a reading any more. */
     fun endSendQueueReadings() = sendQueueFlows.values.forEach { it.publish(null) }
-
-    /**
-     * Emits [quality] to the flow for [device], when a caller got that flow. A flow being created
-     * reads the current quality first, and this call waits for that.
-     */
-    fun publish(device: BluetoothDevice, quality: AudioQuality?) {
-        flows.computeIfPresent(device) { _, flow -> flow.apply { publish(quality) } }
-    }
-
-    /** Emits to the flow for each headset the quality [readQuality] returns for that headset. */
-    fun publishEach(readQuality: (BluetoothDevice) -> AudioQuality?) =
-        flows.forEach { (device, flow) -> flow.publish(readQuality(device)) }
-
-    fun publishEachNonNull(readQuality: (BluetoothDevice) -> AudioQuality?) =
-        flows.forEach { (device, flow) -> readQuality(device)?.let(flow::publish) }
 
     /** Has the native stack count while a collector collects any send queue flow. */
     private fun updateSendQueueCounting() {
@@ -198,7 +188,16 @@ internal class AudioQualityBinder(private val context: Context) : IAudioQuality.
         source: AttributionSource,
     ): IAudioQualityFlow? =
         readIfAllowed(source, "getQualityFlow") {
-            flows.computeIfAbsent(device) { AudioQualityFlow(service?.getQuality(it)) }
+            qualityFlows.getOrCreate(device) { service?.getQuality(it) }
+        }
+
+    @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
+    override fun getEncoderBitrateFlow(
+        device: BluetoothDevice,
+        source: AttributionSource,
+    ): IEncoderBitrateFlow? =
+        readIfAllowed(source, "getEncoderBitrateFlow") {
+            encoderBitrateFlows.getOrCreate(device) { service?.getEncoderBitrate(it) }
         }
 
     @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])

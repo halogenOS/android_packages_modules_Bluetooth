@@ -637,17 +637,6 @@ static std::optional<btav_a2dp_ldac_bitrate_t> get_ldac_bitrate(
   return ldac_bitrate_codec->getLdacBitrate();
 }
 
-// Gets the LDAC bitrate set for the peer of |a2dp_codec_config| for an audio HAL session that
-// starts, or nothing for any codec but LDAC.
-static std::optional<btav_a2dp_ldac_bitrate_t> get_ldac_bitrate_for_new_session(
-        A2dpCodecConfig* a2dp_codec_config) {
-  A2dpLdacBitrateCodec* ldac_bitrate_codec = a2dp_codec_config->getLdacBitrateCodec();
-  if (ldac_bitrate_codec == nullptr) {
-    return std::nullopt;
-  }
-  return ldac_bitrate_codec->getLdacBitrateForNewSession();
-}
-
 // Rate control is active only when using LDAC ABR quality mode.
 // It is disabled for all other codecs or LDAC is not in ABR mode.
 static bool get_rate_control_enabled(A2dpCodecConfig* a2dp_codec_config) {
@@ -706,12 +695,14 @@ static void btif_a2dp_source_set_up_session(const RawAddress& peer_address) {
           btif_a2dp_source_cb.encoder_interface->get_encoder_interval_ms();
 
   if (bluetooth::audio::a2dp::is_hal_enabled()) {
+    btif_av_source_record_ldac_session_bitrate_and_report_offload_reading_change(
+            peer_address, *a2dp_codec_config);
     bluetooth::audio::a2dp::ahal_codec_configuration config = {
             .peer_mtu = btif_a2dp_get_peer_mtu(a2dp_codec_config),
             .preferred_encoding_interval_us = bta_av_co_get_encoder_preferred_interval_us(),
             .codec_bitrate = a2dp_codec_config->getTrackBitRate(),
             .codec_config = a2dp_codec_config->getCodecConfig(),
-            .ldac_bitrate = get_ldac_bitrate_for_new_session(a2dp_codec_config),
+            .ldac_bitrate = a2dp_get_session_ldac_bitrate(*a2dp_codec_config),
     };
     a2dp_codec_config->copyOutOtaCodecConfig(config.codec_specific_information_elements);
 

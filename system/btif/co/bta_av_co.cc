@@ -833,6 +833,7 @@ void BtaAvCo::GetPeerEncoderParameters(const RawAddress& peer_address,
     }
   }
   p_peer_params->peer_mtu = min_mtu;
+  p_peer_params->peer_address = peer_address;
   p_peer_params->is_peer_edr = btif_av_is_peer_edr(peer_address, A2dpType::kSource);
   p_peer_params->peer_supports_3mbps = btif_av_peer_supports_3mbps(peer_address, A2dpType::kSource);
   log::debug("peer_address={} peer_mtu={} is_peer_edr={} peer_supports_3mbps={}", peer_address,

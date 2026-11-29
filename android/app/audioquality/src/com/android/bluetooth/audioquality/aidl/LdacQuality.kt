@@ -132,14 +132,11 @@ data class LdacBitrateScale(
  * @property scale which values [bitrate] accepts
  * @property encodedInHardware whether the phone encodes LDAC in hardware offload, which applies
  *   [LdacBitrate.offloadLevel] or Adaptive when a stream starts
- * @property encoderBitrate the bitrate the phone encodes at: read from the software encoder, or
- *   from the audio session in hardware offload while [encodedInHardware] is on
  */
 data class LdacQuality(
     val bitrate: LdacBitrate,
     val scale: LdacBitrateScale,
     val encodedInHardware: Boolean,
-    val encoderBitrate: EncoderBitrateReading,
 ) : Parcelable {
     private val selectionKind =
         when {
@@ -265,7 +262,6 @@ data class LdacQuality(
         bitrate.writeToParcel(out, flags)
         out.writeBitrateScale(scale)
         out.writeBoolean(encodedInHardware)
-        encoderBitrate.writeToParcel(out, flags)
     }
 
     companion object {
@@ -277,7 +273,6 @@ data class LdacQuality(
                         bitrate = LdacBitrate.CREATOR.createFromParcel(source),
                         scale = source.readBitrateScale(),
                         encodedInHardware = source.readBoolean(),
-                        encoderBitrate = EncoderBitrateReading.CREATOR.createFromParcel(source),
                     )
 
                 override fun newArray(size: Int) = arrayOfNulls<LdacQuality>(size)
