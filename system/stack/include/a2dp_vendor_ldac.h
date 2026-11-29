@@ -41,7 +41,12 @@ protected:
   bool setPeerCodecCapabilities(const uint8_t* p_peer_codec_capabilities) override;
   int getTrackBitRate() const override;
 
-  btav_a2dp_ldac_bitrate_t ldac_bitrate_;  // Guarded by codec_mutex_
+  // Gets the bitrate set for the peer, or Adaptive in the default range for the channel mode of the
+  // stream while none is set, or nothing while none is set and the codec does not have a valid
+  // config. Call it with codec_mutex_ locked.
+  std::optional<btav_a2dp_ldac_bitrate_t> ldacBitrateOrDefault() const;
+
+  std::optional<btav_a2dp_ldac_bitrate_t> ldac_bitrate_;  // Guarded by codec_mutex_
 
 private:
   [[maybe_unused]] bool is_source_;  // True if local is Source
@@ -55,8 +60,8 @@ public:
   bool init() override;
   A2dpLdacBitrateCodec* getLdacBitrateCodec() override;
   void setLdacBitrate(const btav_a2dp_ldac_bitrate_t& bitrate) override;
-  btav_a2dp_ldac_bitrate_t getLdacBitrate() const override;
-  btav_a2dp_ldac_bitrate_t getLdacBitrateForNewSession() override;
+  std::optional<btav_a2dp_ldac_bitrate_t> getLdacBitrate() const override;
+  std::optional<btav_a2dp_ldac_bitrate_t> getLdacBitrateForNewSession() override;
   std::optional<btav_a2dp_ldac_bitrate_scale_t> getLdacBitrateScale(
           std::optional<uint16_t> peer_mtu) const override;
   std::optional<btav_a2dp_ldac_encoder_reading_t> getEncoderReading() const override;

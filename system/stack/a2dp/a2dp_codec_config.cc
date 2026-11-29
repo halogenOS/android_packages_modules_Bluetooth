@@ -281,12 +281,14 @@ bool A2dpCodecConfig::getCodecSpecificConfig(tBT_A2DP_OFFLOAD* p_a2dp_offload) {
       p_a2dp_offload->codec_info[5] = (codec_id & 0x0000FF00) >> 8;
       if (vendor_id == A2DP_LDAC_VENDOR_ID && codec_id == A2DP_LDAC_CODEC_ID) {
         A2dpLdacBitrateCodec* ldac_bitrate_codec = getLdacBitrateCodec();
-        if (ldac_bitrate_codec == nullptr) {
-          log::error("LDAC codec config without the LDAC bitrate for the peer");
+        std::optional<btav_a2dp_ldac_bitrate_t> session_bitrate =
+                ldac_bitrate_codec == nullptr ? std::nullopt
+                                              : ldac_bitrate_codec->getLdacBitrateForNewSession();
+        if (!session_bitrate) {
+          log::error("LDAC codec config without the LDAC bitrate of the session");
           return false;
         }
-        p_a2dp_offload->codec_info[6] =
-                A2DP_LdacOffloadQualityMode(ldac_bitrate_codec->getLdacBitrateForNewSession());
+        p_a2dp_offload->codec_info[6] = A2DP_LdacOffloadQualityMode(*session_bitrate);
         p_a2dp_offload->codec_info[7] = codec_config[10];  // LDAC specific channel mode
         log::debug("Ldac specific channelmode ={}", p_a2dp_offload->codec_info[7]);
       }

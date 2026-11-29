@@ -30,8 +30,8 @@ sealed class EncoderBitrateReading : Parcelable {
 
     /**
      * The phone encodes LDAC in hardware offload for a stream at [sampleRateHz] in [rateFamily], at
-     * [offloadLevel], or in the adaptive mode of hardware offload while it is null. The level is
-     * the one the audio session took when it started.
+     * [offloadLevel], or in the hardware offload adaptive mode while it is null. The level is the
+     * one the audio session took when it started.
      */
     data class EncodedInHardware(
         val sampleRateHz: Int,

@@ -441,12 +441,12 @@ public:
   void UpdateOffloadingPreference(std::vector<btav_a2dp_codec_config_t> offloading_preference);
 
   /**
-   * Applies a new LDAC bitrate of the active peer where the stream does not read it from the codec
+   * Applies a new LDAC bitrate for the active peer where the stream does not read it from the codec
    * config: in the L2CAP rate control, and in hardware offload in the audio HAL session, which
    * reads the bitrate only when it starts. The session restarts at once while the peer does not
    * stream, and once the stream stops otherwise.
    *
-   * @param peer_address the peer whose LDAC bitrate is set
+   * @param peer_address the peer the LDAC bitrate is set for
    */
   void UpdateLdacBitrate(const RawAddress& peer_address);
 
@@ -1301,7 +1301,7 @@ void BtifAvSource::UpdateLdacBitrate(const RawAddress& peer_address) {
   }
   BtifAvPeer* peer = FindPeer(peer_address);
   if (peer != nullptr && peer->IsStreaming()) {
-    log::info("the session with {} takes the LDAC bitrate once the stream stops", peer_address);
+    log::info("the session with {} applies the LDAC bitrate once the stream stops", peer_address);
     ldac_bitrate_waiting_peer_ = peer_address;
     return;
   }

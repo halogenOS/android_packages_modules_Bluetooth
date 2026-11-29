@@ -85,13 +85,13 @@ data class LdacOffloadFrameLengths(
 }
 
 /**
- * What the LDAC bitrate of a headset can be set to, decided by the Bluetooth stack.
+ * What the Bluetooth stack allows as the LDAC bitrate for a headset.
  *
  * @property values the bitrate of every frame length the LDAC encoder runs at, shortest first
- * @property steps the frame lengths a headset is set to while [LdacBitrate.granularSelection] is
- *   off: those of the software encoder, or the frame lengths of the [LdacOffloadLevel]s while the
- *   phone encodes LDAC in hardware offload
- * @property linkLimit the longest frame the link of the headset carries
+ * @property steps the frame lengths the user can set a headset to while
+ *   [LdacBitrate.granularSelection] is off: those of the software encoder, or the frame lengths of
+ *   the [LdacOffloadLevel]s while the phone encodes LDAC in hardware offload
+ * @property linkLimit the longest frame that fits the link to the headset
  * @property defaultAdaptiveRange the range of Adaptive while [LdacBitrate.adaptiveRange] is null
  * @property offloadFrameLengths the frame length of each [LdacOffloadLevel]
  */
@@ -129,7 +129,7 @@ data class LdacBitrateScale(
  * the last connection.
  *
  * @property bitrate the bitrate set for the headset
- * @property scale what [bitrate] can be set to
+ * @property scale which values [bitrate] accepts
  * @property encodedInHardware whether the phone encodes LDAC in hardware offload, which applies
  *   [LdacBitrate.offloadLevel] or Adaptive when a stream starts
  * @property encoderBitrate the bitrate the phone encodes at: read from the software encoder, or

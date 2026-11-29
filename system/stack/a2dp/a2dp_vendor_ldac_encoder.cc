@@ -55,12 +55,8 @@
 //
 
 // EQMID the encoder starts at, before it runs at the bitrate set for the peer. Adaptive starts
-// at it too, and moves from it into its range.
+// at it too, and moves from it into the range set for Adaptive.
 #define LDAC_INITIAL_EQMID LDACBT_EQMID_SQ
-
-// Lowest frame length of the default range of Adaptive: 330 kbps at 48 and 96 kHz, 303 kbps at
-// 44.1 and 88.2 kHz, chosen by the user.
-#define LDAC_DEFAULT_ADAPTIVE_MIN_FRAME_BYTES 110
 
 // Product choice: the highest step, 1020 kbps at 48 and 96 kHz, above the frame lengths of the
 // quality modes of LDAC.
@@ -229,7 +225,6 @@ static void a2dp_vendor_ldac_encoder_update(A2dpCodecConfig* a2dp_codec_config,
   log::assert_that(ldac_bitrate_codec != nullptr,
                    "assert failed: the LDAC encoder runs for the LDAC source codec only");
   {
-    // Registered before the bitrate is read, so the bitrate set next applies at the next packet.
     std::lock_guard<std::mutex> lock(shared_state_mutex);
     shared_state = {.codec_config = a2dp_codec_config};
   }
@@ -280,7 +275,10 @@ static void a2dp_vendor_ldac_encoder_update(A2dpCodecConfig* a2dp_codec_config,
             LDACBT_BLOCK_ERR(err_code), err_code);
     return;
   }
-  a2dp_ldac_apply_bitrate(ldac_bitrate_codec->getLdacBitrate());
+  std::optional<btav_a2dp_ldac_bitrate_t> bitrate = ldac_bitrate_codec->getLdacBitrate();
+  log::assert_that(bitrate.has_value(),
+                   "assert failed: the LDAC encoder runs with a valid LDAC config");
+  a2dp_ldac_apply_bitrate(*bitrate);
 }
 
 btav_a2dp_ldac_rate_family_t a2dp_vendor_ldac_rate_family_of(int sample_rate) {
@@ -294,7 +292,7 @@ btav_a2dp_ldac_rate_family_t a2dp_vendor_ldac_rate_family_of(int sample_rate) {
   }
 }
 
-// Runs the encoder at the bitrate of the rate family of its stream.
+// Runs the encoder at the bitrate of the rate family of the stream.
 struct LdacBitrateApplier {
   btav_a2dp_ldac_rate_family_t rate_family;
   // The longest frame that fits the link of the stream.
@@ -313,18 +311,18 @@ struct LdacBitrateApplier {
     if (a2dp_ldac_encoder_cb.has_ldac_abr_handle) {
       if (ldac_ABR_set_frmlen_range(a2dp_ldac_encoder_cb.ldac_abr_handle, range.min_frame_bytes,
                                     range.max_frame_bytes) != 0) {
-        log::error("LDAC ABR refuses the frame range, it keeps the one before");
+        log::error("LDAC ABR rejects the frame range, so Adaptive uses the previous range");
       }
       return;
     }
     HANDLE_LDAC_ABR ldac_abr_handle = ldac_ABR_get_handle();
     if (ldac_abr_handle == NULL) {
-      log::error("cannot get an LDAC ABR handle, the frame length stays as it is");
+      log::error("cannot get an LDAC ABR handle, so the frame length is unchanged");
       return;
     }
     if (ldac_ABR_Init(ldac_abr_handle, A2DP_LDAC_ENCODER_INTERVAL_MS, range.min_frame_bytes,
                       range.max_frame_bytes) != 0) {
-      log::error("LDAC ABR refuses the frame range, the frame length stays as it is");
+      log::error("LDAC ABR rejects the frame range, so the frame length is unchanged");
       ldac_ABR_free_handle(ldac_abr_handle);
       return;
     }
@@ -399,12 +397,24 @@ static std::optional<int> a2dp_ldac_max_frame_bytes_of_link(uint16_t peer_mtu) {
   return max_frame_bytes;
 }
 
-btav_a2dp_ldac_frame_range_t a2dp_vendor_ldac_default_adaptive_range() {
-  // The highest frame length is the longest one packet of 2 Mbps EDR carries. The longer ones need
-  // 3 Mbps packets, which Adaptive uses only when the user sets a range that reaches them.
-  return {.min_frame_bytes = LDAC_DEFAULT_ADAPTIVE_MIN_FRAME_BYTES,
-          .max_frame_bytes =
-                  ldacBT_get_max_frmlen_of_mtu(MAX_2MBPS_AVDTP_MTU + AVDT_MEDIA_HDR_SIZE)};
+static btav_a2dp_ldac_offload_frame_bytes_t a2dp_ldac_offload_frame_bytes(int channel_mode) {
+  return {.high = ldacBT_get_frmlen_of_eqmid(LDACBT_EQMID_HQ, channel_mode),
+          .mid = ldacBT_get_frmlen_of_eqmid(LDACBT_EQMID_SQ, channel_mode),
+          .low = ldacBT_get_frmlen_of_eqmid(LDACBT_EQMID_MQ, channel_mode)};
+}
+
+std::optional<btav_a2dp_ldac_frame_range_t> a2dp_vendor_ldac_default_adaptive_range(
+        int channel_mode) {
+  int lowest_step_frame_bytes = a2dp_ldac_offload_frame_bytes(channel_mode).low;
+  if (lowest_step_frame_bytes < 0) {
+    return std::nullopt;
+  }
+  // Product choice: the range starts at the lowest step and ends at the longest frame length that
+  // fits in a 2 Mbps EDR packet. Longer frame lengths need 3 Mbps packets, which Adaptive uses only
+  // when the user sets a range that includes them.
+  return btav_a2dp_ldac_frame_range_t{.min_frame_bytes = lowest_step_frame_bytes,
+                                      .max_frame_bytes = ldacBT_get_max_frmlen_of_mtu(
+                                              MAX_2MBPS_AVDTP_MTU + AVDT_MEDIA_HDR_SIZE)};
 }
 
 // Gets the bitrate LDAC sends at frames of |frame_bytes| bytes for each rate family, from the
@@ -422,14 +432,14 @@ std::optional<btav_a2dp_ldac_bitrate_scale_t> a2dp_vendor_ldac_bitrate_scale(
         int channel_mode, std::optional<uint16_t> peer_mtu) {
   int min_frame_bytes = ldacBT_get_min_frmlen_of_cm(channel_mode);
   int max_frame_bytes = ldacBT_get_max_frmlen_of_cm(channel_mode);
-  if (min_frame_bytes < 0 || max_frame_bytes < 0) {
+  std::optional<btav_a2dp_ldac_frame_range_t> default_adaptive_range =
+          a2dp_vendor_ldac_default_adaptive_range(channel_mode);
+  if (min_frame_bytes < 0 || max_frame_bytes < 0 || !default_adaptive_range) {
     return std::nullopt;
   }
   btav_a2dp_ldac_bitrate_scale_t scale = {
-          .offload_frame_bytes = {.high = ldacBT_get_frmlen_of_eqmid(LDACBT_EQMID_HQ, channel_mode),
-                                  .mid = ldacBT_get_frmlen_of_eqmid(LDACBT_EQMID_SQ, channel_mode),
-                                  .low = ldacBT_get_frmlen_of_eqmid(LDACBT_EQMID_MQ, channel_mode)},
-          .default_adaptive_range = a2dp_vendor_ldac_default_adaptive_range(),
+          .offload_frame_bytes = a2dp_ldac_offload_frame_bytes(channel_mode),
+          .default_adaptive_range = *default_adaptive_range,
   };
   for (int frame_bytes = min_frame_bytes; frame_bytes <= max_frame_bytes; frame_bytes++) {
     scale.values.push_back(a2dp_ldac_frame_bitrate(frame_bytes));
@@ -459,7 +469,7 @@ std::optional<btav_a2dp_ldac_encoder_reading_t> a2dp_vendor_ldac_encoder_reading
   return shared_state.reading;
 }
 
-// Records the bitrate of the packet the encoder made last, and reports it when it differs from the
+// Records the bitrate for the last packet the encoder made, and reports it when it differs from the
 // one before.
 static void a2dp_ldac_record_bitrate() {
   int kbps = ldacBT_get_bitrate(a2dp_ldac_encoder_cb.ldac_handle);

@@ -33,6 +33,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <variant>
 
 #include "hardware/bt_av.h"
 #include "internal_include/bt_trace.h"
@@ -317,10 +318,55 @@ static int ldacQualityModeBitRate(int64_t quality_mode_index, int samplerate) {
   return 0;
 }
 
+namespace {
+struct LdacCodecInfoRejected {
+  tA2DP_STATUS status;
+};
+using LdacChannelModeParse = std::variant<int, LdacCodecInfoRejected>;
+}  // namespace
+
+static LdacChannelModeParse A2DP_ParseChannelModeCodeLdac(const uint8_t* p_codec_info) {
+  tA2DP_LDAC_CIE ldac_cie;
+  tA2DP_STATUS a2dp_status = A2DP_ParseInfoLdac(&ldac_cie, p_codec_info, false);
+  if (a2dp_status != A2DP_SUCCESS) {
+    return LdacCodecInfoRejected{.status = a2dp_status};
+  }
+  return ldac_cie.channelMode;
+}
+
+static std::optional<int> A2DP_GetChannelModeCodeLdacIfValid(const uint8_t* p_codec_info) {
+  LdacChannelModeParse parse = A2DP_ParseChannelModeCodeLdac(p_codec_info);
+  if (const int* channel_mode = std::get_if<int>(&parse)) {
+    return *channel_mode;
+  }
+  return std::nullopt;
+}
+
+std::optional<btav_a2dp_ldac_bitrate_t> A2dpCodecConfigLdacBase::ldacBitrateOrDefault() const {
+  if (ldac_bitrate_) {
+    return ldac_bitrate_;
+  }
+  std::optional<int> channel_mode = A2DP_GetChannelModeCodeLdacIfValid(ota_codec_config_.data());
+  if (!channel_mode) {
+    return std::nullopt;
+  }
+  std::optional<btav_a2dp_ldac_frame_range_t> default_range =
+          a2dp_vendor_ldac_default_adaptive_range(*channel_mode);
+  if (!default_range) {
+    return std::nullopt;
+  }
+  return btav_a2dp_ldac_adaptive_bitrate_t{
+          .frame_range = {.at_44_1_khz = *default_range, .at_48_khz = *default_range}};
+}
+
 // The bitrate of hardware offload, which the HAL encodes at.
 int A2dpCodecConfigLdacBase::getTrackBitRate() const {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
-  return ldacQualityModeBitRate(A2DP_LdacOffloadQualityMode(ldac_bitrate_),
+  std::optional<btav_a2dp_ldac_bitrate_t> bitrate = ldacBitrateOrDefault();
+  if (!bitrate) {
+    return -1;
+  }
+  return ldacQualityModeBitRate(A2DP_LdacOffloadQualityMode(*bitrate),
                                 A2DP_GetTrackSampleRate(ota_codec_config_.data()));
 }
 
@@ -425,25 +471,12 @@ int A2DP_VendorGetSinkTrackChannelTypeLdac(const uint8_t* p_codec_info) {
 }
 
 int A2DP_VendorGetChannelModeCodeLdac(const uint8_t* p_codec_info) {
-  tA2DP_LDAC_CIE ldac_cie;
-
-  // Check whether the codec info contains valid data
-  tA2DP_STATUS a2dp_status = A2DP_ParseInfoLdac(&ldac_cie, p_codec_info, false);
-  if (a2dp_status != A2DP_SUCCESS) {
-    log::error("cannot decode codec information: {}", a2dp_status);
+  LdacChannelModeParse parse = A2DP_ParseChannelModeCodeLdac(p_codec_info);
+  if (const auto* rejected = std::get_if<LdacCodecInfoRejected>(&parse)) {
+    log::error("cannot decode codec information: {}", rejected->status);
     return -1;
   }
-
-  switch (ldac_cie.channelMode) {
-    case A2DP_LDAC_CHANNEL_MODE_MONO:
-    case A2DP_LDAC_CHANNEL_MODE_DUAL:
-    case A2DP_LDAC_CHANNEL_MODE_STEREO:
-      return ldac_cie.channelMode;
-    default:
-      break;
-  }
-
-  return -1;
+  return std::get<int>(parse);
 }
 
 bool A2DP_VendorGetPacketTimestampLdac(const uint8_t* /* p_codec_info */, const uint8_t* p_data,
@@ -531,10 +564,6 @@ bool A2DP_VendorInitCodecConfigLdac(AvdtpSepConfig* p_cfg) {
 
 A2dpCodecConfigLdacSource::A2dpCodecConfigLdacSource(btav_a2dp_codec_priority_t codec_priority)
     : A2dpCodecConfigLdacBase(BTAV_A2DP_CODEC_INDEX_SOURCE_LDAC, "LDAC", codec_priority, true) {
-  btav_a2dp_ldac_frame_range_t default_range = a2dp_vendor_ldac_default_adaptive_range();
-  ldac_bitrate_ = btav_a2dp_ldac_adaptive_bitrate_t{
-          .frame_range = {.at_44_1_khz = default_range, .at_48_khz = default_range}};
-
   // Compute the local capability
   if (a2dp_ldac_source_caps.sampleRate & A2DP_LDAC_SAMPLING_FREQ_44100) {
     codec_local_capability_.sample_rate |= BTAV_A2DP_CODEC_SAMPLE_RATE_44100;
@@ -586,22 +615,25 @@ void A2dpCodecConfigLdacSource::setLdacBitrate(const btav_a2dp_ldac_bitrate_t& b
   a2dp_vendor_ldac_encoder_set_bitrate(this, bitrate);
 }
 
-btav_a2dp_ldac_bitrate_t A2dpCodecConfigLdacSource::getLdacBitrate() const {
+std::optional<btav_a2dp_ldac_bitrate_t> A2dpCodecConfigLdacSource::getLdacBitrate() const {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
-  return ldac_bitrate_;
+  return ldacBitrateOrDefault();
 }
 
-btav_a2dp_ldac_bitrate_t A2dpCodecConfigLdacSource::getLdacBitrateForNewSession() {
+std::optional<btav_a2dp_ldac_bitrate_t> A2dpCodecConfigLdacSource::getLdacBitrateForNewSession() {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
-  session_ldac_bitrate_ = ldac_bitrate_;
-  return ldac_bitrate_;
+  session_ldac_bitrate_ = ldacBitrateOrDefault();
+  return session_ldac_bitrate_;
 }
 
 std::optional<btav_a2dp_ldac_bitrate_scale_t> A2dpCodecConfigLdacSource::getLdacBitrateScale(
         std::optional<uint16_t> peer_mtu) const {
   std::lock_guard<std::recursive_mutex> lock(codec_mutex_);
-  return a2dp_vendor_ldac_bitrate_scale(A2DP_VendorGetChannelModeCodeLdac(ota_codec_config_.data()),
-                                        peer_mtu);
+  std::optional<int> channel_mode = A2DP_GetChannelModeCodeLdacIfValid(ota_codec_config_.data());
+  if (!channel_mode) {
+    return std::nullopt;
+  }
+  return a2dp_vendor_ldac_bitrate_scale(*channel_mode, peer_mtu);
 }
 
 std::optional<btav_a2dp_ldac_encoder_reading_t> A2dpCodecConfigLdacSource::getEncoderReading()

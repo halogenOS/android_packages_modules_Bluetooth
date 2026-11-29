@@ -67,21 +67,23 @@ void a2dp_vendor_ldac_send_frames(uint64_t timestamp_us);
 // Gets the rate family whose bitrate LDAC runs at for a stream at |sample_rate|.
 btav_a2dp_ldac_rate_family_t a2dp_vendor_ldac_rate_family_of(int sample_rate);
 
-// Gets what the LDAC bitrate can be set to for a stream in the LDAC channel mode |channel_mode|,
+// Gets which values the LDAC bitrate accepts for a stream in the LDAC channel mode |channel_mode|,
 // with the link limit of a link with the AVDTP MTU |peer_mtu| when one is given, or nothing for a
 // channel mode LDAC does not encode.
 std::optional<btav_a2dp_ldac_bitrate_scale_t> a2dp_vendor_ldac_bitrate_scale(
         int channel_mode, std::optional<uint16_t> peer_mtu);
 
-// Gets the range LDAC Adaptive moves in when the user sets none.
-btav_a2dp_ldac_frame_range_t a2dp_vendor_ldac_default_adaptive_range();
+// Gets the range LDAC Adaptive moves in when the user does not set one, for a stream in the LDAC
+// channel mode |channel_mode|, or nothing for a channel mode LDAC does not encode.
+std::optional<btav_a2dp_ldac_frame_range_t> a2dp_vendor_ldac_default_adaptive_range(
+        int channel_mode);
 
-// Makes the A2DP LDAC encoder run at |bitrate| from its next packet, when it runs for
+// Makes the A2DP LDAC encoder run at |bitrate| from the next packet it sends, when it runs for
 // |a2dp_codec_config|.
 void a2dp_vendor_ldac_encoder_set_bitrate(const A2dpCodecConfig* a2dp_codec_config,
                                           const btav_a2dp_ldac_bitrate_t& bitrate);
 
-// Gets the bitrate of the last packet the A2DP LDAC encoder sent, or nothing while it has not sent
+// Gets the bitrate for the last packet the A2DP LDAC encoder sent, or nothing while it has not sent
 // a packet since it started for |a2dp_codec_config|.
 std::optional<btav_a2dp_ldac_encoder_reading_t> a2dp_vendor_ldac_encoder_reading(
         const A2dpCodecConfig* a2dp_codec_config);

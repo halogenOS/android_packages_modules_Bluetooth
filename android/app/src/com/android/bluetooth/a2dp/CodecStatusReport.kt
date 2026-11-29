@@ -18,7 +18,7 @@ import com.android.bluetooth.audioquality.aidl.LdacOffloadFrameLengths
  *
  * @property currentQualityMode encoder mode of the level the codec runs at, or null while the codec
  *   runs at a setting selected by none of its levels
- * @property ldacBitrateScale what the LDAC bitrate can be set to, while the codec is LDAC
+ * @property ldacBitrateScale which values the LDAC bitrate accepts, while the codec is LDAC
  */
 data class CodecStatusReport(
     val codecStatus: BluetoothCodecStatus,
@@ -47,10 +47,11 @@ data class CodecStatusReport(
 }
 
 /**
- * What the LDAC bitrate of a connection can be set to, as the native stack reports it from libldac.
+ * Which values the LDAC bitrate for a connection accepts, as the native stack reports it from
+ * libldac.
  *
  * @property values the bitrate of every frame length LDAC encodes, shortest first
- * @property steps the frame lengths of the software encoder while Granular selection is off
+ * @property steps the frame lengths of the steps the user can set the software encoder to
  * @property offloadFrameLengths the frame length of each hardware offload level
  * @property defaultAdaptiveRange the range LDAC Adaptive moves in when the user does not set one
  * @property linkLimit the longest frame that fits the link, or null while the stream is not open

@@ -10,8 +10,8 @@ import android.os.Parcel
 import android.os.Parcelable
 
 /**
- * Length of an LDAC frame in bytes, its frame header included. It sets the bitrate of LDAC exactly
- * at every sample rate, see [LdacBitrateScale.values].
+ * Length of an LDAC frame in bytes, its frame header included. It sets the bitrate LDAC sends at
+ * every sample rate exactly, see [LdacBitrateScale.values].
  */
 @JvmInline
 value class LdacFrameLength(val bytes: Int) : Comparable<LdacFrameLength> {
@@ -119,16 +119,16 @@ internal enum class LdacSelectionKind {
  * The LDAC bitrate set for a headset. The Bluetooth stack stores it for the headset, see
  * [IAudioQuality.setLdacBitrate].
  *
- * @property adaptive whether the software encoder moves within [adaptiveRange] with the strength of
- *   the radio link, and hardware offload runs its adaptive mode
+ * @property adaptive whether the software encoder moves within [adaptiveRange] with how strong the
+ *   radio link is, and hardware offload runs the adaptive mode
  * @property adaptiveRange the range of each rate family while [adaptive] is on, or null for
  *   [LdacBitrateScale.defaultAdaptiveRange]
  * @property fixedFrameLength the frame length the software encoder runs at for each rate family
  *   while [adaptive] is off
  * @property offloadLevel the level hardware offload runs at while [adaptive] is off
- * @property granularSelection whether the headset is set to any frame length, or only to
+ * @property granularSelection whether the user can set the headset to any frame length, or only to
  *   [LdacBitrateScale.steps]
- * @property syncedRateFamilies whether both rate families are set to the same frame lengths
+ * @property syncedRateFamilies whether the user sets both rate families to the same frame lengths
  */
 data class LdacBitrate(
     val adaptive: Boolean,
@@ -188,7 +188,7 @@ internal fun Parcel.writeFrameRange(range: LdacFrameRange) {
 internal fun Parcel.readFrameRange() =
     LdacFrameRange(min = readFrameLength(), max = readFrameLength())
 
-/** Writes [range] or its absence. */
+/** Writes [range], or a null value when the range is unset. */
 private fun Parcel.writeOptionalFrameRange(range: LdacFrameRange?) {
     writeBoolean(range != null)
     range?.let { writeFrameRange(it) }

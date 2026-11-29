@@ -1487,7 +1487,8 @@ A2dpCodecConfig* bta_av_get_a2dp_peer_current_codec(const RawAddress& peer_addre
 }
 
 // Gets the LDAC bitrate part of the source codecs of the peer at |peer_address|, or nullptr when
-// the peer is unknown or has no LDAC codec. The caller holds the codec lock while it uses the part.
+// the peer is unknown or does not have an LDAC codec. The caller must hold the codec lock while it
+// uses the part.
 static A2dpLdacBitrateCodec* FindPeerLdacBitrateCodec(const RawAddress& peer_address) {
   BtaAvCoPeer* peer = bta_av_co_cb.peer_cache_->FindPeer(peer_address);
   if (peer == nullptr || peer->GetCodecs() == nullptr) {

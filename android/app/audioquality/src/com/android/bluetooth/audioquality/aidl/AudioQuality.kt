@@ -11,15 +11,15 @@ import android.os.Parcelable
 
 /**
  * Audio quality of the A2DP codec used by a headset: the levels of the codec, the one it runs at,
- * which codecs are encoded in hardware offload by the phone, and the LDAC bitrate.
+ * which codecs the phone encodes in hardware offload, and the LDAC bitrate.
  *
  * @property codecType the codec the headset uses
  * @property levels the levels of the codec, from the highest fixed bitrate to the lowest, then the
  *   variable and then the adaptive bitrate. A codec that runs at one fixed quality has none.
  * @property currentLevel the level the codec runs at, or null while it runs at a setting selected
  *   by none of its levels, such as the default of the codec before a level is chosen
- * @property hardwareOffload which codecs are encoded in hardware offload by the phone. The choice
- *   applies to every headset.
+ * @property hardwareOffload which codecs the phone encodes in hardware offload. The choice applies
+ *   to every headset.
  * @property ldac the LDAC bitrate while the headset uses LDAC over an open stream, or the bitrate
  *   it used at the last connection while it is not connected
  * @property isConnected whether the headset is connected. While it is not, the quality comes from

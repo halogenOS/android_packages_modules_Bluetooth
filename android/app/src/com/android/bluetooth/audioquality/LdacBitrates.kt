@@ -18,11 +18,11 @@ import com.android.bluetooth.audioquality.aidl.LdacPerRateFamily
 import com.android.bluetooth.audioquality.aidl.LdacRateFamily
 import com.android.bluetooth.storage.LdacBitrateSettings
 
-/** The level of hardware offload for a headset without a stored one: the highest, as stock LDAC. */
+/** The hardware offload level for a headset without a stored one: the highest, as stock LDAC. */
 private val defaultOffloadLevel = LdacOffloadLevel.HIGH
 
 /**
- * The bitrate of a headset without a stored one: Adaptive, as stock LDAC, and once Adaptive is off
+ * The bitrate for a headset without a stored one: Adaptive, as stock LDAC, and once Adaptive is off
  * the frame length of [defaultOffloadLevel].
  */
 internal val ReportedLdacBitrateScale.defaultLdacBitrate
@@ -37,8 +37,8 @@ internal val ReportedLdacBitrateScale.defaultLdacBitrate
         )
 
 /**
- * What a headset can be set to, with the steps of the encoder in use, or null while the link limit
- * is unknown.
+ * Which values a headset accepts, with the steps of the encoder in use, or null while the link
+ * limit is unknown.
  */
 internal fun ReportedLdacBitrateScale.toScale(encodedInHardware: Boolean): LdacBitrateScale? =
     linkLimit?.let { linkLimit ->
@@ -57,10 +57,10 @@ internal fun ReportedLdacBitrateScale.toScale(encodedInHardware: Boolean): LdacB
     }
 
 /**
- * Sets the LDAC bitrate of [device] to [bitrate] in the native stack, an unset range of Adaptive to
- * the default range in [scale].
+ * Sets the LDAC bitrate for [device] to [bitrate] in the native stack, an unset range of Adaptive
+ * to the default range in [scale].
  *
- * @return false when the native stack has no LDAC codec for [device]
+ * @return false when the native stack does not have an LDAC codec for [device]
  */
 internal fun A2dpService.sendLdacBitrate(
     device: BluetoothDevice,

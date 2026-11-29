@@ -403,7 +403,7 @@ struct btav_a2dp_ldac_fixed_bitrate_t {
 };
 
 // The bitrate LDAC runs at for a peer. A software encoder that runs for the peer applies a new one
-// from its next packet, and hardware offload at the next stream start.
+// from the next packet it sends, and hardware offload at the next stream start.
 using btav_a2dp_ldac_bitrate_t =
         std::variant<btav_a2dp_ldac_adaptive_bitrate_t, btav_a2dp_ldac_fixed_bitrate_t>;
 
@@ -420,11 +420,11 @@ struct btav_a2dp_ldac_offload_frame_bytes_t {
   int low;
 };
 
-// What the LDAC bitrate for a peer can be set to, for the channel mode of the stream to the peer.
+// Which values the LDAC bitrate for a peer accepts, for the channel mode of the stream to the peer.
 struct btav_a2dp_ldac_bitrate_scale_t {
   // The bitrate of every frame length LDAC encodes, shortest first, one byte apart.
   std::vector<btav_a2dp_ldac_frame_bitrate_t> values;
-  // The frame lengths the user can set while Granular selection is off, shortest first.
+  // The frame lengths of the steps the user can set the bitrate to, shortest first.
   std::vector<int> step_frame_bytes;
   btav_a2dp_ldac_offload_frame_bytes_t offload_frame_bytes;
   // The range Adaptive moves in when the user does not set one.

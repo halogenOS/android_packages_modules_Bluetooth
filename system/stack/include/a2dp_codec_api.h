@@ -57,24 +57,26 @@ typedef struct {
 // The part of the LDAC source codec that sets the bitrate LDAC runs at for the peer of the codec.
 class A2dpLdacBitrateCodec {
 public:
-  // Sets the bitrate for the peer. A software encoder that runs for the peer applies it from its
-  // next packet.
+  // Sets the bitrate for the peer. A software encoder that runs for the peer applies it from the
+  // next packet it sends.
   virtual void setLdacBitrate(const btav_a2dp_ldac_bitrate_t& bitrate) = 0;
 
-  // Gets the bitrate set for the peer.
-  virtual btav_a2dp_ldac_bitrate_t getLdacBitrate() const = 0;
+  // Gets the bitrate set for the peer, or Adaptive in the default range while none is set, or
+  // nothing while none is set and the codec does not have a valid config.
+  virtual std::optional<btav_a2dp_ldac_bitrate_t> getLdacBitrate() const = 0;
 
   // Gets the bitrate set for the peer for an audio HAL session that starts, and records it as the
-  // bitrate the session runs at.
-  virtual btav_a2dp_ldac_bitrate_t getLdacBitrateForNewSession() = 0;
+  // bitrate the session runs at, or nothing while none is set and the codec does not have a valid
+  // config.
+  virtual std::optional<btav_a2dp_ldac_bitrate_t> getLdacBitrateForNewSession() = 0;
 
-  // Gets what the bitrate can be set to for the stream, with the link limit of a link with the
-  // AVDTP MTU |peer_mtu| while the stream is open, or nothing while the codec has no valid
+  // Gets which values the bitrate accepts for the stream, with the link limit of a link with the
+  // AVDTP MTU |peer_mtu| while the stream is open, or nothing while the codec does not have a valid
   // config.
   virtual std::optional<btav_a2dp_ldac_bitrate_scale_t> getLdacBitrateScale(
           std::optional<uint16_t> peer_mtu) const = 0;
 
-  // Gets the bitrate of the last packet the software encoder sent for the peer, or nothing while
+  // Gets the bitrate for the last packet the software encoder sent for the peer, or nothing while
   // it has not sent a packet since it started for the peer.
   virtual std::optional<btav_a2dp_ldac_encoder_reading_t> getEncoderReading() const = 0;
 

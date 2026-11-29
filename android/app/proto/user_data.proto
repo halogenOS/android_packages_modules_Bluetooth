@@ -156,7 +156,7 @@ message LdacBitrateSettings {
     int32 max_frame_bytes = 2;
   }
 
-  // The bitrate of one family of sample rates, at which LDAC sends one bitrate
+  // The bitrate for one family of sample rates, at which LDAC sends one bitrate
   // per frame length.
   message RateFamily {
     // Unset for the default range of the native stack.

@@ -125,8 +125,8 @@ BtStatus btif_av_source_set_codec_config_preference(
 void btif_av_source_set_offloading_preference(
         std::vector<btav_a2dp_codec_config_t> offloading_preference);
 void btif_av_source_set_low_latency_codec(bool is_low_latency);
-// Sets the LDAC bitrate of the peer at |peer_address|. Returns false when the peer has no LDAC
-// codec.
+// Sets the LDAC bitrate for the peer at |peer_address|. Returns false when the peer does not have
+// an LDAC codec.
 bool btif_av_source_set_ldac_bitrate(const RawAddress& peer_address,
                                      const btav_a2dp_ldac_bitrate_t& bitrate);
 // Gets the bitrate the LDAC software encoder runs at for the peer at |peer_address|, read from the

@@ -441,7 +441,7 @@ bool A2dpLdacToHalConfig(const ahal_codec_configuration& config, CodecConfigurat
       return false;
   }
   if (!config.ldac_bitrate) {
-    log::error("LDAC config without the LDAC bitrate of the peer");
+    log::error("LDAC config without the LDAC bitrate for the peer");
     return false;
   }
   int ldac_quality = A2DP_LdacOffloadQualityMode(*config.ldac_bitrate);

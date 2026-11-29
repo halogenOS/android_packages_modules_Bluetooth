@@ -545,7 +545,7 @@ constructor(
             builder.putDevices(device.address, deviceBuilder.build()).build()
         }
 
-    /** Gets the LDAC bitrate stored for [device], or null when none is stored. */
+    /** Gets the LDAC bitrate stored for [device], or null when the storage has not saved one. */
     fun getLdacBitrate(device: BluetoothDevice): LdacBitrateSettings? =
         currentStorage.devicesMap[device.address]
             ?.a2DpSettings
