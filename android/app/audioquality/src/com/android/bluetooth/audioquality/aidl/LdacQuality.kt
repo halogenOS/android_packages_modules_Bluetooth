@@ -105,6 +105,23 @@ data class LdacBitrateScale(
     /** The bitrate LDAC sends at [frameLength], one of [LdacFrameBitrates.frameLengths]. */
     fun bitrateAt(frameLength: LdacFrameLength, family: LdacRateFamily) =
         values.bitrateAt(frameLength, family)
+
+    /**
+     * [frameLength] moved to at most [linkLimit] and to at least the shortest of [values]. Below a
+     * link limit shorter than every frame length, it is the shortest of [values].
+     */
+    fun clamp(frameLength: LdacFrameLength): LdacFrameLength =
+        frameLength.coerceAtMost(linkLimit).coerceAtLeast(values.frameLengths.start)
+
+    /** [range] with both ends moved as [clamp] moves a frame length. */
+    fun clamp(range: LdacFrameRange) =
+        LdacFrameRange(min = clamp(range.min), max = clamp(range.max))
+
+    /**
+     * The frame length that [offloadFrameLengths] has for [level], after [clamp] limits it to the
+     * link limit.
+     */
+    fun clampOffloadFrameLength(level: LdacOffloadLevel) = clamp(offloadFrameLengths[level])
 }
 
 /**
@@ -124,6 +141,13 @@ data class LdacQuality(
     val encodedInHardware: Boolean,
     val encoderBitrate: EncoderBitrateReading,
 ) : Parcelable {
+    private val selectionKind =
+        when {
+            encodedInHardware -> LdacSelectionKind.OFFLOAD
+            bitrate.adaptive -> LdacSelectionKind.ADAPTIVE
+            else -> LdacSelectionKind.FIXED
+        }
+
     /**
      * Whether the user sets the headset to any frame length. Hardware offload accepts only the
      * frame lengths of its levels.
@@ -143,7 +167,7 @@ data class LdacQuality(
      * its own.
      */
     val hasAdaptiveRange
-        get() = bitrate.adaptive && !encodedInHardware
+        get() = selectionKind == LdacSelectionKind.ADAPTIVE
 
     /**
      * The frame lengths the user can set, shortest first, up to the link limit: every frame length
@@ -152,14 +176,14 @@ data class LdacQuality(
      */
     val stops: List<LdacFrameLength>
         get() {
-            val stops =
+            val candidates =
                 when {
                     isGranular -> scale.values.map { it.frameLength }
                     hasAdaptiveRange ->
                         scale.steps + scale.defaultAdaptiveRange.let { listOf(it.min, it.max) }
                     else -> scale.steps
                 }
-            return stops.filter { it <= scale.linkLimit }.distinct().sorted()
+            return candidates.filter { it <= scale.linkLimit }.distinct().sorted()
         }
 
     /**
@@ -168,8 +192,72 @@ data class LdacQuality(
     fun nearestStop(
         family: LdacRateFamily,
         target: AudioQualityLevel.Bitrate.Fixed,
-    ): LdacFrameLength? =
-        stops.minByOrNull { abs(scale.bitrateAt(it, family).bitsPerSecond - target.bitsPerSecond) }
+    ): LdacFrameLength? = stops.nearestTo(family, target)
+
+    /**
+     * The one of [stops] whose bitrate for [family] is nearest to [target], or null while [target]
+     * lies below the bitrate for [family] at the shortest stop or above the bitrate for [family] at
+     * the longest stop.
+     */
+    fun nearestStopWithin(
+        family: LdacRateFamily,
+        target: AudioQualityLevel.Bitrate.Fixed,
+    ): LdacFrameLength? {
+        val stopList = stops
+        fun bitsPerSecondAt(stop: LdacFrameLength) = scale.bitrateAt(stop, family).bitsPerSecond
+        val shortest = stopList.firstOrNull() ?: return null
+        val span = bitsPerSecondAt(shortest)..bitsPerSecondAt(stopList.last())
+        return if (target.bitsPerSecond in span) stopList.nearestTo(family, target) else null
+    }
+
+    private fun List<LdacFrameLength>.nearestTo(
+        family: LdacRateFamily,
+        target: AudioQualityLevel.Bitrate.Fixed,
+    ): LdacFrameLength? = minByOrNull {
+        abs(scale.bitrateAt(it, family).bitsPerSecond - target.bitsPerSecond)
+    }
+
+    /** Whether a slider sets [bitrate]. Hardware offload runs Adaptive without a range to set. */
+    val showsSliders
+        get() = !(encodedInHardware && bitrate.adaptive)
+
+    /**
+     * What a slider for [family] sets of [bitrate]: the hardware offload level while
+     * [encodedInHardware], otherwise the range of Adaptive or the frame length for [family], moved
+     * by [LdacBitrateScale.clamp].
+     */
+    fun buildSelection(family: LdacRateFamily): LdacBitrateSelection =
+        when (selectionKind) {
+            LdacSelectionKind.OFFLOAD -> LdacBitrateSelection.Offload(bitrate.offloadLevel)
+            LdacSelectionKind.ADAPTIVE ->
+                LdacBitrateSelection.Adaptive(
+                    scale.clamp(bitrate.adaptiveRange[family] ?: scale.defaultAdaptiveRange)
+                )
+            LdacSelectionKind.FIXED ->
+                LdacBitrateSelection.Fixed(scale.clamp(bitrate.fixedFrameLength[family]))
+        }
+
+    /**
+     * [bitrate] with [selection] set for each of [families], or null when [selection] is not the
+     * kind [buildSelection] gives for this quality. A hardware offload level applies to both
+     * families.
+     */
+    fun withSelection(
+        families: Iterable<LdacRateFamily>,
+        selection: LdacBitrateSelection,
+    ): LdacBitrate? {
+        if (selection.kind != selectionKind) return null
+        return when (selection) {
+            is LdacBitrateSelection.Fixed ->
+                bitrate.copy(
+                    fixedFrameLength =
+                        bitrate.fixedFrameLength.with(families, selection.frameLength)
+                )
+            is LdacBitrateSelection.Adaptive ->
+                bitrate.copy(adaptiveRange = bitrate.adaptiveRange.with(families, selection.range))
+            is LdacBitrateSelection.Offload -> bitrate.copy(offloadLevel = selection.level)
+        }
+    }
 
     override fun describeContents() = 0
 

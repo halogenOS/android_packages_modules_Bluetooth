@@ -50,11 +50,34 @@ fun <T> LdacPerRateFamily<T>.with(family: LdacRateFamily, value: T) =
         LdacRateFamily.KHZ_48 -> copy(at48kHz = value)
     }
 
+/** These values with [value] in place of the value for each of [families]. */
+fun <T> LdacPerRateFamily<T>.with(families: Iterable<LdacRateFamily>, value: T) =
+    families.fold(this) { values, family -> values.with(family, value) }
+
 /** The lowest and highest frame length LDAC Adaptive moves between. */
 data class LdacFrameRange(val min: LdacFrameLength, val max: LdacFrameLength) {
     init {
         require(min <= max) { "LDAC frame range from $min to $max" }
     }
+
+    operator fun get(end: LdacRangeEnd): LdacFrameLength =
+        when (end) {
+            LdacRangeEnd.LOWEST -> min
+            LdacRangeEnd.HIGHEST -> max
+        }
+
+    /** This range with [end] at [frameLength], or as far towards it as the other end allows. */
+    fun withEndAt(end: LdacRangeEnd, frameLength: LdacFrameLength) =
+        when (end) {
+            LdacRangeEnd.LOWEST -> copy(min = minOf(frameLength, max))
+            LdacRangeEnd.HIGHEST -> copy(max = maxOf(frameLength, min))
+        }
+}
+
+/** An end of an [LdacFrameRange], set by one handle of a slider over the range. */
+enum class LdacRangeEnd {
+    LOWEST,
+    HIGHEST,
 }
 
 /**
@@ -65,6 +88,31 @@ enum class LdacOffloadLevel(internal val parcelTag: Int) {
     HIGH(parcelTag = 1),
     MID(parcelTag = 2),
     LOW(parcelTag = 3),
+}
+
+/**
+ * What one slider sets of the LDAC bitrate for a headset, see [LdacQuality.buildSelection]. A
+ * hardware offload selection is an [Offload] level. A frame length does not fit it.
+ */
+sealed class LdacBitrateSelection(internal val kind: LdacSelectionKind) {
+    /** The frame length the software encoder runs at while Adaptive is off. */
+    data class Fixed(val frameLength: LdacFrameLength) :
+        LdacBitrateSelection(LdacSelectionKind.FIXED)
+
+    /** The range the software encoder moves in while Adaptive is on. */
+    data class Adaptive(val range: LdacFrameRange) :
+        LdacBitrateSelection(LdacSelectionKind.ADAPTIVE)
+
+    /** The level hardware offload runs at while Adaptive is off. */
+    data class Offload(val level: LdacOffloadLevel) :
+        LdacBitrateSelection(LdacSelectionKind.OFFLOAD)
+}
+
+/** The kinds of [LdacBitrateSelection], one for each subclass. */
+internal enum class LdacSelectionKind {
+    FIXED,
+    ADAPTIVE,
+    OFFLOAD,
 }
 
 /**
