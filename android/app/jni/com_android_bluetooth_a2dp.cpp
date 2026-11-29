@@ -151,6 +151,49 @@ static struct {
   jobject low;
 } android_bluetooth_LdacOffloadLevel;
 
+static struct {
+  jfieldID at44_1kHz;
+  jfieldID at48kHz;
+} android_bluetooth_LdacPerRateFamily;
+
+static struct {
+  jfieldID min;
+  jfieldID max;
+} android_bluetooth_LdacFrameRange;
+
+static struct {
+  jfieldID bytes;
+} android_bluetooth_LdacFrameLength;
+
+static struct {
+  jfieldID frameLength;
+  jfieldID offloadLevel;
+} android_bluetooth_LdacFixedBitrate;
+
+// A field of a Kotlin class that JNI reads, found when the methods are registered.
+struct JNIJavaField {
+  const char* name;
+  const char* signature;
+  jfieldID* id;
+};
+
+// Finds each of |fields| in the class |className|, and aborts when the class or a field is missing.
+template <size_t N>
+static void getJavaFieldsOrDie(JNIEnv* env, const char* className,
+                               const JNIJavaField (&fields)[N]) {
+  ScopedLocalRef<jclass> clazz(env, env->FindClass(className));
+  if (clazz.get() == nullptr) {
+    log::fatal("Native registration unable to find class '{}' aborting...", className);
+  }
+  for (const JNIJavaField& field : fields) {
+    *field.id = env->GetFieldID(clazz.get(), field.name, field.signature);
+    if (*field.id == nullptr) {
+      log::fatal("In class {}: Unable to find '{}' with signature={}", className, field.name,
+                 field.signature);
+    }
+  }
+}
+
 // A global reference, valid while A2DP is initialized, to the object in the static field fieldName
 // of the class className: the instance of a Kotlin object, or a constant of an enum.
 struct StaticFieldRef {
@@ -825,31 +868,52 @@ static std::optional<btav_a2dp_ldac_offload_level_t> ldacOffloadLevelOf(JNIEnv* 
   return std::nullopt;
 }
 
+// Reads the value for each rate family from the LdacPerRateFamily |values|, through |read_value|.
+template <typename T, typename ReadValue>
+static btav_a2dp_ldac_per_rate_family_t<T> ldacPerRateFamilyFrom(JNIEnv* env, jobject values,
+                                                                 ReadValue read_value) {
+  ScopedLocalRef<jobject> at_44_1_khz(
+          env, env->GetObjectField(values, android_bluetooth_LdacPerRateFamily.at44_1kHz));
+  ScopedLocalRef<jobject> at_48_khz(
+          env, env->GetObjectField(values, android_bluetooth_LdacPerRateFamily.at48kHz));
+  return {.at_44_1_khz = read_value(env, at_44_1_khz.get()),
+          .at_48_khz = read_value(env, at_48_khz.get())};
+}
+
+static btav_a2dp_ldac_frame_range_t ldacFrameRangeFrom(JNIEnv* env, jobject range) {
+  return {.min_frame_bytes = env->GetIntField(range, android_bluetooth_LdacFrameRange.min),
+          .max_frame_bytes = env->GetIntField(range, android_bluetooth_LdacFrameRange.max)};
+}
+
+static int ldacFrameBytesFrom(JNIEnv* env, jobject frame_length) {
+  return env->GetIntField(frame_length, android_bluetooth_LdacFrameLength.bytes);
+}
+
 static jboolean setLdacAdaptiveBitrateNative(JNIEnv* env, jobject /* object */, jbyteArray address,
-                                             jint minFrameBytes44_1kHz, jint maxFrameBytes44_1kHz,
-                                             jint minFrameBytes48kHz, jint maxFrameBytes48kHz) {
+                                             jobject frameRange) {
   std::shared_lock<std::shared_timed_mutex> lock(interface_mutex);
   btav_a2dp_ldac_adaptive_bitrate_t adaptive = {
-          .frame_range = {.at_44_1_khz = {.min_frame_bytes = minFrameBytes44_1kHz,
-                                          .max_frame_bytes = maxFrameBytes44_1kHz},
-                          .at_48_khz = {.min_frame_bytes = minFrameBytes48kHz,
-                                        .max_frame_bytes = maxFrameBytes48kHz}}};
+          .frame_range = ldacPerRateFamilyFrom<btav_a2dp_ldac_frame_range_t>(env, frameRange,
+                                                                             ldacFrameRangeFrom)};
   return btif_av_source_set_ldac_bitrate(addressFromJByteArray(env, address), adaptive) ? JNI_TRUE
                                                                                         : JNI_FALSE;
 }
 
 static jboolean setLdacFixedBitrateNative(JNIEnv* env, jobject /* object */, jbyteArray address,
-                                          jint frameBytes44_1kHz, jint frameBytes48kHz,
-                                          jobject offloadLevel) {
+                                          jobject bitrate) {
   std::shared_lock<std::shared_timed_mutex> lock(interface_mutex);
+  ScopedLocalRef<jobject> offload_level_object(
+          env, env->GetObjectField(bitrate, android_bluetooth_LdacFixedBitrate.offloadLevel));
   std::optional<btav_a2dp_ldac_offload_level_t> offload_level =
-          ldacOffloadLevelOf(env, offloadLevel);
+          ldacOffloadLevelOf(env, offload_level_object.get());
   if (!offload_level) {
     log::error("did not find an LDAC hardware offload level for the level the app sent");
     return JNI_FALSE;
   }
+  ScopedLocalRef<jobject> frame_length(
+          env, env->GetObjectField(bitrate, android_bluetooth_LdacFixedBitrate.frameLength));
   btav_a2dp_ldac_fixed_bitrate_t fixed = {
-          .frame_bytes = {.at_44_1_khz = frameBytes44_1kHz, .at_48_khz = frameBytes48kHz},
+          .frame_bytes = ldacPerRateFamilyFrom<int>(env, frame_length.get(), ldacFrameBytesFrom),
           .offload_level = *offload_level};
   return btif_av_source_set_ldac_bitrate(addressFromJByteArray(env, address), fixed) ? JNI_TRUE
                                                                                      : JNI_FALSE;
@@ -898,9 +962,10 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
            (void*)setCodecConfigPreferenceNative},
           {"setCodecOffloadingPreferenceNative", "([Landroid/bluetooth/BluetoothCodecConfig;)V",
            (void*)setCodecOffloadingPreferenceNative},
-          {"setLdacAdaptiveBitrateNative", "([BIIII)Z", (void*)setLdacAdaptiveBitrateNative},
-          {"setLdacFixedBitrateNative",
-           "([BIILcom/android/bluetooth/audioquality/aidl/LdacOffloadLevel;)Z",
+          {"setLdacAdaptiveBitrateNative",
+           "([BLcom/android/bluetooth/audioquality/aidl/LdacPerRateFamily;)Z",
+           (void*)setLdacAdaptiveBitrateNative},
+          {"setLdacFixedBitrateNative", "([BLcom/android/bluetooth/a2dp/LdacFixedBitrate;)Z",
            (void*)setLdacFixedBitrateNative},
           {"getLdacEncoderBitrateNative",
            "([B)Lcom/android/bluetooth/audioquality/aidl/EncoderBitrateReading;",
@@ -1029,6 +1094,34 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
   };
   GET_JAVA_METHODS(env, "com/android/bluetooth/audioquality/aidl/SendQueueReading",
                    sendQueueReadingMethods);
+
+  const JNIJavaField perRateFamilyFields[] = {
+          {"at44_1kHz", "Ljava/lang/Object;", &android_bluetooth_LdacPerRateFamily.at44_1kHz},
+          {"at48kHz", "Ljava/lang/Object;", &android_bluetooth_LdacPerRateFamily.at48kHz},
+  };
+  getJavaFieldsOrDie(env, "com/android/bluetooth/audioquality/aidl/LdacPerRateFamily",
+                     perRateFamilyFields);
+
+  const JNIJavaField frameRangeFields[] = {
+          {"min", "I", &android_bluetooth_LdacFrameRange.min},
+          {"max", "I", &android_bluetooth_LdacFrameRange.max},
+  };
+  getJavaFieldsOrDie(env, "com/android/bluetooth/audioquality/aidl/LdacFrameRange",
+                     frameRangeFields);
+
+  const JNIJavaField frameLengthFields[] = {
+          {"bytes", "I", &android_bluetooth_LdacFrameLength.bytes},
+  };
+  getJavaFieldsOrDie(env, "com/android/bluetooth/audioquality/aidl/LdacFrameLength",
+                     frameLengthFields);
+
+  const JNIJavaField fixedBitrateFields[] = {
+          {"frameLength", "Lcom/android/bluetooth/audioquality/aidl/LdacPerRateFamily;",
+           &android_bluetooth_LdacFixedBitrate.frameLength},
+          {"offloadLevel", "Lcom/android/bluetooth/audioquality/aidl/LdacOffloadLevel;",
+           &android_bluetooth_LdacFixedBitrate.offloadLevel},
+  };
+  getJavaFieldsOrDie(env, "com/android/bluetooth/a2dp/LdacFixedBitrate", fixedBitrateFields);
 
   const JNIJavaMethod longMethods[] = {
           {"valueOf", "(J)Ljava/lang/Long;", &java_lang_Long.valueOf, true},

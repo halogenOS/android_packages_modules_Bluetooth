@@ -57,9 +57,7 @@ import android.util.Log;
 import com.android.bluetooth.BluetoothStatsLog;
 import com.android.bluetooth.Util;
 import com.android.bluetooth.audioquality.aidl.EncoderBitrateReading;
-import com.android.bluetooth.audioquality.aidl.LdacFrameLength;
 import com.android.bluetooth.audioquality.aidl.LdacFrameRange;
-import com.android.bluetooth.audioquality.aidl.LdacOffloadLevel;
 import com.android.bluetooth.audioquality.aidl.LdacPerRateFamily;
 import com.android.bluetooth.audioquality.aidl.SendQueueReading;
 import com.android.bluetooth.btservice.ActiveDeviceManager;
@@ -799,10 +797,10 @@ public class A2dpService extends ConnectableProfile {
     }
 
     /**
-     * Sets the LDAC bitrate of the connection to the device to Adaptive within {@code frameRange}.
-     * A software encoder that runs for the device applies it from its next packet.
+     * Sets the LDAC bitrate for the connection to the device to Adaptive within {@code frameRange}.
+     * A software encoder that runs for the device applies it from the next packet it sends.
      *
-     * @return false when the native stack has no LDAC codec for the device
+     * @return false when the native stack does not have an LDAC codec for the device
      */
     public boolean setLdacAdaptiveBitrate(
             BluetoothDevice device, LdacPerRateFamily<LdacFrameRange> frameRange) {
@@ -810,17 +808,13 @@ public class A2dpService extends ConnectableProfile {
     }
 
     /**
-     * Sets the LDAC bitrate of the connection to the device to {@code frameLength} in the software
-     * encoder, which applies it from its next packet, and to {@code offloadLevel} in hardware
-     * offload.
+     * Sets the LDAC bitrate for the connection to the device to {@code bitrate}. A software encoder
+     * that runs for the device applies it from the next packet it sends.
      *
-     * @return false when the native stack has no LDAC codec for the device
+     * @return false when the native stack does not have an LDAC codec for the device
      */
-    public boolean setLdacFixedBitrate(
-            BluetoothDevice device,
-            LdacPerRateFamily<LdacFrameLength> frameLength,
-            LdacOffloadLevel offloadLevel) {
-        return mNativeInterface.setLdacFixedBitrate(device, frameLength, offloadLevel);
+    public boolean setLdacFixedBitrate(BluetoothDevice device, LdacFixedBitrate bitrate) {
+        return mNativeInterface.setLdacFixedBitrate(device, bitrate);
     }
 
     /**

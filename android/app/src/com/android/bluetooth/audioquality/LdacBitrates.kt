@@ -7,6 +7,7 @@ package com.android.bluetooth.audioquality
 
 import android.bluetooth.BluetoothDevice
 import com.android.bluetooth.a2dp.A2dpService
+import com.android.bluetooth.a2dp.LdacFixedBitrate
 import com.android.bluetooth.a2dp.ReportedLdacBitrateScale
 import com.android.bluetooth.audioquality.aidl.LdacBitrate
 import com.android.bluetooth.audioquality.aidl.LdacBitrateScale
@@ -72,7 +73,13 @@ internal fun A2dpService.sendLdacBitrate(
             bitrate.adaptiveRange.map { it ?: scale.defaultAdaptiveRange },
         )
     } else {
-        setLdacFixedBitrate(device, bitrate.fixedFrameLength, bitrate.offloadLevel)
+        setLdacFixedBitrate(
+            device,
+            LdacFixedBitrate(
+                frameLength = bitrate.fixedFrameLength,
+                offloadLevel = bitrate.offloadLevel,
+            ),
+        )
     }
 
 internal fun LdacBitrate.toSettings(): LdacBitrateSettings =

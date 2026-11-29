@@ -20,9 +20,7 @@ import android.bluetooth.BluetoothCodecType
 import android.bluetooth.BluetoothDevice
 import com.android.bluetooth.Util
 import com.android.bluetooth.audioquality.aidl.EncoderBitrateReading
-import com.android.bluetooth.audioquality.aidl.LdacFrameLength
 import com.android.bluetooth.audioquality.aidl.LdacFrameRange
-import com.android.bluetooth.audioquality.aidl.LdacOffloadLevel
 import com.android.bluetooth.audioquality.aidl.LdacPerRateFamily
 import com.android.bluetooth.btservice.AdapterService
 import com.android.bluetooth.profile.NativeInterface
@@ -126,39 +124,22 @@ class A2dpNativeInterface(
     }
 
     /**
-     * Sets the LDAC bitrate of [device] to Adaptive within [frameRange].
+     * Sets the LDAC bitrate for [device] to Adaptive within [frameRange].
      *
-     * @return false when the native stack has no LDAC codec for [device]
+     * @return false when the native stack does not have an LDAC codec for [device]
      */
     fun setLdacAdaptiveBitrate(
         device: BluetoothDevice,
         frameRange: LdacPerRateFamily<LdacFrameRange>,
-    ): Boolean =
-        setLdacAdaptiveBitrateNative(
-            getByteAddress(device),
-            minFrameBytes44_1kHz = frameRange.at44_1kHz.min.bytes,
-            maxFrameBytes44_1kHz = frameRange.at44_1kHz.max.bytes,
-            minFrameBytes48kHz = frameRange.at48kHz.min.bytes,
-            maxFrameBytes48kHz = frameRange.at48kHz.max.bytes,
-        )
+    ): Boolean = setLdacAdaptiveBitrateNative(getByteAddress(device), frameRange)
 
     /**
-     * Sets the LDAC bitrate of [device] to [frameLength] in the software encoder and to
-     * [offloadLevel] in hardware offload.
+     * Sets the LDAC bitrate for [device] to [bitrate].
      *
-     * @return false when the native stack has no LDAC codec for [device]
+     * @return false when the native stack does not have an LDAC codec for [device]
      */
-    fun setLdacFixedBitrate(
-        device: BluetoothDevice,
-        frameLength: LdacPerRateFamily<LdacFrameLength>,
-        offloadLevel: LdacOffloadLevel,
-    ): Boolean =
-        setLdacFixedBitrateNative(
-            getByteAddress(device),
-            frameBytes44_1kHz = frameLength.at44_1kHz.bytes,
-            frameBytes48kHz = frameLength.at48kHz.bytes,
-            offloadLevel = offloadLevel,
-        )
+    fun setLdacFixedBitrate(device: BluetoothDevice, bitrate: LdacFixedBitrate): Boolean =
+        setLdacFixedBitrateNative(getByteAddress(device), bitrate)
 
     /**
      * Gets the bitrate the LDAC software encoder runs at for [device], read from the encoder, or
@@ -213,17 +194,12 @@ class A2dpNativeInterface(
 
     private external fun setLdacAdaptiveBitrateNative(
         address: ByteArray,
-        minFrameBytes44_1kHz: Int,
-        maxFrameBytes44_1kHz: Int,
-        minFrameBytes48kHz: Int,
-        maxFrameBytes48kHz: Int,
+        frameRange: LdacPerRateFamily<LdacFrameRange>,
     ): Boolean
 
     private external fun setLdacFixedBitrateNative(
         address: ByteArray,
-        frameBytes44_1kHz: Int,
-        frameBytes48kHz: Int,
-        offloadLevel: LdacOffloadLevel,
+        bitrate: LdacFixedBitrate,
     ): Boolean
 
     private external fun getLdacEncoderBitrateNative(address: ByteArray): EncoderBitrateReading
