@@ -16,6 +16,8 @@
 
 package com.android.bluetooth.storage
 
+import android.bluetooth.BluetoothA2dp.OPTIONAL_CODECS_PREF_DISABLED
+import android.bluetooth.BluetoothA2dp.OPTIONAL_CODECS_PREF_ENABLED
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothDevice.BOND_BONDED
 import android.bluetooth.BluetoothDevice.BOND_NONE
@@ -24,17 +26,14 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothProfile.CONNECTION_POLICY_ALLOWED
 import android.bluetooth.BluetoothProfile.CONNECTION_POLICY_UNKNOWN
 import android.bluetooth.BluetoothSinkAudioPolicy
-import android.content.Context
-import android.content.pm.PackageManager
 import android.platform.test.flag.junit.SetFlagsRule
-import androidx.test.core.app.ApplicationProvider
 import com.android.bluetooth.TestUtils.getTestDevice
-import com.android.bluetooth.TestUtils.mockGetRemoteDevice
+import com.android.bluetooth.a2dp.A2dpTestCodecs.AAC
+import com.android.bluetooth.a2dp.A2dpTestCodecs.SBC
 import com.android.bluetooth.btservice.AdapterService
 import com.android.tests.bluetooth.FlagsWrapper
 import com.android.tests.bluetooth.MockitoRule
 import com.google.common.truth.Truth.assertThat
-import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -45,8 +44,6 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.mockito.Mock
-import org.mockito.Mockito.anyInt
-import org.mockito.Mockito.anyString
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.whenever
 import platform.test.runner.parameterized.ParameterizedAndroidJunit4
@@ -60,9 +57,7 @@ class BluetoothStorageManagerTest(flags: FlagsWrapper) {
     @get:Rule val tempFolder = TemporaryFolder()
 
     @Mock private lateinit var adapterService: AdapterService
-    @Mock private lateinit var packageManager: PackageManager
 
-    private val context: Context = ApplicationProvider.getApplicationContext()
     private val device1: BluetoothDevice = getTestDevice(0)
     private val device2: BluetoothDevice = getTestDevice(1)
     private val key = METADATA_MODEL_NAME
@@ -73,17 +68,7 @@ class BluetoothStorageManagerTest(flags: FlagsWrapper) {
 
     @Before
     fun setUp() {
-        doReturn(emptySet<BluetoothDevice>()).whenever(adapterService).bondedDevices
-        doReturn(adapterService).whenever(adapterService).createDeviceProtectedStorageContext()
-        doReturn(context.applicationInfo).whenever(adapterService).applicationInfo
-        doReturn("com.android.bluetooth").whenever(adapterService).packageName
-        doReturn(tempFolder.root).whenever(adapterService).filesDir
-        whenever(adapterService.getDatabasePath(anyString())).thenAnswer {
-            File(tempFolder.root, it.getArgument(0) as String)
-        }
-        doReturn(packageManager).whenever(adapterService).packageManager
-        doReturn("test.app").whenever(packageManager).getNameForUid(anyInt())
-        mockGetRemoteDevice(adapterService, device1, device2)
+        adapterService.stubStorageFiles(tempFolder.root, device1, device2)
 
         // Use UnconfinedTestDispatcher to execute coroutines eagerly
         testDispatcher = UnconfinedTestDispatcher()
@@ -266,6 +251,40 @@ class BluetoothStorageManagerTest(flags: FlagsWrapper) {
 
             // The now bonded device should be loaded from disk
             assertThat(storageManager.getCustomMetadata(device1, key)).isEqualTo(value)
+        }
+
+    @Test
+    fun a2dpCodecChoiceAndSharedCodecs_lastAcrossRestart_andGoWithTheBond() =
+        runTest(testDispatcher) {
+            doReturn(setOf(device1)).whenever(adapterService).bondedDevices
+            storageManager.onBondStateChanged(device1, BOND_NONE, BOND_BONDED)
+
+            storageManager.setA2dpCodecChoice(device1, OPTIONAL_CODECS_PREF_ENABLED, AAC)
+            storageManager.setA2dpSharedCodecs(device1, setOf(AAC, SBC))
+            emulateBluetoothRestart()
+
+            assertThat(storageManager.getA2dpChosenCodecId(device1)).isEqualTo(AAC.codecId)
+            assertThat(storageManager.getA2dpOptionalCodecsEnabled(device1))
+                .isEqualTo(OPTIONAL_CODECS_PREF_ENABLED)
+            assertThat(storageManager.getA2dpSharedCodecIds(device1))
+                .containsExactly(AAC.codecId, SBC.codecId)
+
+            storageManager.onBondStateChanged(device1, BOND_BONDED, BOND_NONE)
+
+            assertThat(storageManager.getA2dpChosenCodecId(device1)).isNull()
+            assertThat(storageManager.getA2dpSharedCodecIds(device1)).isEmpty()
+        }
+
+    @Test
+    fun a2dpCodecChoice_withOptionalCodecsOff_clearsTheChosenCodec() =
+        runTest(testDispatcher) {
+            storageManager.setA2dpCodecChoice(device1, OPTIONAL_CODECS_PREF_ENABLED, AAC)
+
+            storageManager.setA2dpCodecChoice(device1, OPTIONAL_CODECS_PREF_DISABLED, null)
+
+            assertThat(storageManager.getA2dpChosenCodecId(device1)).isNull()
+            assertThat(storageManager.getA2dpOptionalCodecsEnabled(device1))
+                .isEqualTo(OPTIONAL_CODECS_PREF_DISABLED)
         }
 
     companion object {

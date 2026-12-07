@@ -568,6 +568,71 @@ constructor(
             builder.putDevices(device.address, deviceBuilder.build()).build()
         }
 
+    /** Gets the codec id of the codec chosen for [device], or null without a chosen codec. */
+    fun getA2dpChosenCodecId(device: BluetoothDevice): Long? =
+        currentStorage.devicesMap[device.address]
+            ?.a2DpSettings
+            ?.takeIf { it.hasChosenCodec() }
+            ?.chosenCodec
+
+    /**
+     * Stores in one update [optionalCodecsEnabled], whether the optional codecs are on for [device]
+     * as [setA2dpOptionalCodecsEnabled] takes it, and [chosenCodec] as the codec chosen for
+     * [device], or no chosen codec for null.
+     */
+    fun setA2dpCodecChoice(
+        device: BluetoothDevice,
+        optionalCodecsEnabled: Int,
+        chosenCodec: BluetoothCodecType?,
+    ) =
+        dataStore.blockingUpdateData { storage ->
+            val builder = storage.toBuilder()
+            val deviceBuilder = builder.getExistingOrNewDeviceBuilder(device)
+
+            val settingsBuilder = deviceBuilder.a2DpSettings.toBuilder()
+            val newStatus = fromPreference(optionalCodecsEnabled)
+            if (newStatus == null) {
+                settingsBuilder.clearOptionalCodecsEnabled()
+            } else {
+                settingsBuilder.optionalCodecsEnabled = newStatus
+            }
+            if (chosenCodec == null) {
+                settingsBuilder.clearChosenCodec()
+            } else {
+                settingsBuilder.chosenCodec = chosenCodec.codecId
+            }
+            logEvent(
+                device,
+                "a2dp optional codec enabled is $optionalCodecsEnabled, chosen codec is " +
+                    "${chosenCodec?.codecName}",
+            )
+
+            deviceBuilder.setA2DpSettings(settingsBuilder.build())
+            builder.putDevices(device.address, deviceBuilder.build()).build()
+        }
+
+    /** Gets the codec ids of the codecs [device] shared at the last connection. */
+    fun getA2dpSharedCodecIds(device: BluetoothDevice): Set<Long> =
+        currentStorage.devicesMap[device.address]?.a2DpSettings?.sharedCodecsList.orEmpty().toSet()
+
+    /** Stores [codecTypes] as the codecs [device] shared at the last connection. */
+    fun setA2dpSharedCodecs(device: BluetoothDevice, codecTypes: Set<BluetoothCodecType>) =
+        dataStore.blockingUpdateData { storage ->
+            val builder = storage.toBuilder()
+            val deviceBuilder = builder.getExistingOrNewDeviceBuilder(device)
+
+            val settingsBuilder = deviceBuilder.a2DpSettings.toBuilder()
+            val codecIds = codecTypes.map { it.codecId }
+            if (settingsBuilder.sharedCodecsList.toSet() == codecIds.toSet()) {
+                return@blockingUpdateData storage
+            }
+            settingsBuilder.clearSharedCodecs().addAllSharedCodecs(codecIds)
+            logEvent(device, "a2dp shared codecs are ${codecTypes.map { it.codecName }}")
+
+            deviceBuilder.setA2DpSettings(settingsBuilder.build())
+            builder.putDevices(device.address, deviceBuilder.build()).build()
+        }
+
     /** Gets whether [codecType] is chosen for hardware offload, or null without a choice. */
     fun getA2dpCodecOffloaded(codecType: BluetoothCodecType): Boolean? =
         currentStorage.a2DpCodecOffloadedMap[codecType.codecId]

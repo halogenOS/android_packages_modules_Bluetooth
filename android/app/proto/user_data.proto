@@ -146,6 +146,18 @@ message A2dpSettings {
   // LDAC bitrate last set through IAudioQuality#setLdacBitrate, sent to the
   // native stack after every codec negotiation of a connection.
   LdacBitrateSettings ldac_bitrate = 1003;
+
+  // Codec id of the codec last chosen through IAudioQuality#setCodec, as
+  // BluetoothCodecType#getCodecId. The native stack puts it on top of the codec
+  // priorities on every connection while the device offers it. Unset for
+  // Automatic and while optional_codecs_enabled is false, which plays the
+  // mandatory codec.
+  optional int64 chosen_codec = 1004;
+
+  // Codec ids of the codecs the phone and the device both support, as
+  // BluetoothCodecType#getCodecId, from the last connection with a finished
+  // codec negotiation.
+  repeated int64 shared_codecs = 1005;
 }
 
 // Frame lengths are LDAC frames in bytes, the frame header included: the one

@@ -18,6 +18,7 @@ package com.android.bluetooth.a2dp;
 
 import static java.util.Objects.requireNonNull;
 
+import android.annotation.Nullable;
 import android.bluetooth.BluetoothCodecConfig;
 import android.bluetooth.BluetoothCodecConfig.CodecPriority;
 import android.bluetooth.BluetoothCodecStatus;
@@ -36,9 +37,13 @@ import com.android.bluetooth.audioquality.aidl.A2dpPcmFormats;
 import com.android.bluetooth.flags.Flags;
 import com.android.modules.utils.build.SdkLevel;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /*
  * A2DP Codec Configuration setup.
@@ -50,6 +55,15 @@ class A2dpCodecConfig implements CodecStatusListener {
     private final A2dpNativeInterface mA2dpNativeInterface;
 
     private final CodecConfigRequestQueue mRequestQueue = new CodecConfigRequestQueue();
+
+    /**
+     * The codec choice of each connected device that the last chosen codec request on the
+     * connection was built from, empty for Automatic.
+     */
+    private final Map<BluetoothDevice, Optional<BluetoothCodecType>> mAppliedCodecChoices =
+            new HashMap<>();
+
+    private long mDisconnectEpoch = 0;
 
     private final BluetoothCodecConfig[] mCodecConfigPriorities;
     private @CodecPriority int mA2dpSourceCodecPrioritySbc =
@@ -108,6 +122,10 @@ class A2dpCodecConfig implements CodecStatusListener {
     @Override
     public void onDisconnected(BluetoothDevice device) {
         mRequestQueue.onDisconnected(device);
+        synchronized (mAppliedCodecChoices) {
+            mDisconnectEpoch++;
+            mAppliedCodecChoices.remove(device);
+        }
     }
 
     private CodecConfigRequestResult send(
@@ -157,25 +175,31 @@ class A2dpCodecConfig implements CodecStatusListener {
     /**
      * Requests {@code level} of the running codec, with every other parameter of the running
      * config. When the request waits for a codec report, {@code onDeferredOutcome} gets its
-     * outcome.
+     * outcome, which is NOT_SELECTABLE when the connection switched codec while it waited.
      */
     CodecConfigRequestResult requestQualityLevel(
             BluetoothDevice device,
             BluetoothCodecStatus codecStatus,
             CodecQualityLevel level,
             Consumer<CodecConfigRequestResult> onDeferredOutcome) {
+        BluetoothCodecType levelCodec = codecStatus.getCodecConfig().getExtendedCodecType();
         return mRequestQueue.submit(
                 device,
                 codecStatus,
                 new CodecConfigRequest(
                         CodecConfigRequestKind.QUALITY_LEVEL,
                         status ->
-                                send(
-                                        device,
-                                        status,
-                                        buildFromRunningConfig(status)
-                                                .setCodecSpecific1(level.getCodecSpecific1())
-                                                .build()),
+                                Objects.equals(
+                                                status.getCodecConfig().getExtendedCodecType(),
+                                                levelCodec)
+                                        ? send(
+                                                device,
+                                                status,
+                                                buildFromRunningConfig(status)
+                                                        .setCodecSpecific1(
+                                                                level.getCodecSpecific1())
+                                                        .build())
+                                        : CodecConfigRequestResult.NOT_SELECTABLE,
                         onDeferredOutcome));
     }
 
@@ -229,6 +253,97 @@ class A2dpCodecConfig implements CodecStatusListener {
                 .setCodecSpecific2(running.getCodecSpecific2())
                 .setCodecSpecific3(running.getCodecSpecific3())
                 .setCodecSpecific4(running.getCodecSpecific4());
+    }
+
+    /**
+     * Requests the codec priorities that put the codec {@code chosenCodec} returns on top while the
+     * device offers it, and the default codec priorities otherwise or for null, which is Automatic.
+     * {@code chosenCodec} is read when the request is sent, so a request that waited for a codec
+     * report sends the latest choice. The request is built from the codec status it is sent with.
+     *
+     * <p>A codec that an app, the developer options or the low latency mode put on top keeps its
+     * priority until the choice changes: the request lowers or replaces a codec running at the
+     * highest priority only for a choice other than the one the last request on the connection was
+     * built from.
+     */
+    CodecConfigRequestResult requestChosenCodec(
+            BluetoothDevice device,
+            BluetoothCodecStatus codecStatus,
+            Supplier<BluetoothCodecType> chosenCodec) {
+        return mRequestQueue.submit(
+                device,
+                codecStatus,
+                new CodecConfigRequest(
+                        CodecConfigRequestKind.CHOSEN_CODEC,
+                        status -> sendChosenCodec(device, status, chosenCodec.get()),
+                        null));
+    }
+
+    private CodecConfigRequestResult sendChosenCodec(
+            BluetoothDevice device,
+            BluetoothCodecStatus codecStatus,
+            @Nullable BluetoothCodecType chosenCodec) {
+        List<BluetoothCodecConfig> selectableCodecs = codecStatus.getCodecsSelectableCapabilities();
+        BluetoothCodecConfig running = codecStatus.getCodecConfig();
+        if (running == null
+                || selectableCodecs.stream().noneMatch(BluetoothCodecConfig::isMandatoryCodec)) {
+            Log.w(TAG, "sendChosenCodec: must have mandatory codec before changing.");
+            return CodecConfigRequestResult.NOT_READY;
+        }
+        Optional<BluetoothCodecType> choice = Optional.ofNullable(chosenCodec);
+        final long disconnectEpoch;
+        final Optional<BluetoothCodecType> appliedChoice;
+        synchronized (mAppliedCodecChoices) {
+            disconnectEpoch = mDisconnectEpoch;
+            appliedChoice = mAppliedCodecChoices.get(device);
+        }
+        boolean isNewChoice = !choice.equals(appliedChoice);
+        boolean isChosenCodecOffered =
+                chosenCodec != null
+                        && selectableCodecs.stream()
+                                .anyMatch(
+                                        codec -> chosenCodec.equals(codec.getExtendedCodecType()));
+        boolean runsChosenCodec =
+                isChosenCodecOffered && chosenCodec.equals(running.getExtendedCodecType());
+        boolean runsOnTop =
+                running.getCodecPriority() == BluetoothCodecConfig.CODEC_PRIORITY_HIGHEST;
+        CodecConfigRequestResult result;
+        if (runsOnTop && !runsChosenCodec && !isNewChoice) {
+            Log.i(TAG, "sendChosenCodec: another request put the running codec on top.");
+            result = CodecConfigRequestResult.UNCHANGED;
+        } else if (isChosenCodecOffered && !runsChosenCodec) {
+            result =
+                    sendCodecPriority(
+                            device,
+                            new BluetoothCodecConfig.Builder().setExtendedCodecType(chosenCodec),
+                            BluetoothCodecConfig.CODEC_PRIORITY_HIGHEST);
+        } else if (runsOnTop != runsChosenCodec) {
+            result =
+                    sendCodecPriority(
+                            device,
+                            buildFromRunningConfig(codecStatus),
+                            runsChosenCodec
+                                    ? BluetoothCodecConfig.CODEC_PRIORITY_HIGHEST
+                                    : BluetoothCodecConfig.CODEC_PRIORITY_DEFAULT);
+        } else {
+            result = CodecConfigRequestResult.UNCHANGED;
+        }
+        if (result != CodecConfigRequestResult.REJECTED_BY_STACK) {
+            synchronized (mAppliedCodecChoices) {
+                if (mDisconnectEpoch == disconnectEpoch) {
+                    mAppliedCodecChoices.put(device, choice);
+                }
+            }
+        }
+        return result;
+    }
+
+    private CodecConfigRequestResult sendCodecPriority(
+            BluetoothDevice device,
+            BluetoothCodecConfig.Builder codec,
+            @CodecPriority int priority) {
+        return sendToNative(
+                device, new BluetoothCodecConfig[] {codec.setCodecPriority(priority).build()});
     }
 
     void enableOptionalCodecs(BluetoothDevice device, BluetoothCodecStatus currentCodecStatus) {

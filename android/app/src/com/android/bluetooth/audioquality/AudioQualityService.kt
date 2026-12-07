@@ -49,6 +49,21 @@ sealed interface SetLevelResult {
     data object StoredForNextConnection : SetLevelResult
 }
 
+/** Outcome of [AudioQualityService.setCodec]. */
+enum class SetCodecResult {
+    /** The choice is stored, and requested while the headset is connected. */
+    CHOSEN,
+
+    /**
+     * The headset has neither a connection nor a last connection with a codec status, so
+     * [AudioQualityService.getQuality] returns null.
+     */
+    NO_CODEC_STATUS,
+
+    /** The codec is not one of those the headset shares with the phone. */
+    NOT_SHARED,
+}
+
 /** Outcome of [AudioQualityService.requestPcmFormat]. */
 sealed interface PcmFormatRequestResult {
     /** The A2DP profile does not run. */
@@ -97,13 +112,13 @@ enum class SetCodecOffloadedResult {
 }
 
 /**
- * Lists and sets the quality levels of the A2DP codec each headset uses, and the LDAC bitrate for
- * each headset. It stores the level set for a headset by its encoder mode, per codec, and the LDAC
- * bitrate for the headset, requests them again after every connection and codec change, and emits
- * the quality for each headset on every change, through the flow for that headset in
- * [AudioQualityBinder]. It emits the LDAC bitrate the phone encodes at on a separate flow, so a new
- * reading does not send the quality again. It also sets, for every headset, which codecs the phone
- * encodes in hardware offload.
+ * Lists and sets the A2DP codec each headset uses, the quality levels of that codec, and the LDAC
+ * bitrate for each headset. It stores the codec chosen for each headset through the A2DP profile,
+ * the level set for a headset by its encoder mode, per codec, and the LDAC bitrate for the headset,
+ * requests them again after every connection and codec change, and emits the quality for each
+ * headset on every change, through the flow for that headset in [AudioQualityBinder]. It emits the
+ * LDAC bitrate the phone encodes at on a separate flow, so a new reading does not send the quality
+ * again. It also sets, for every headset, which codecs the phone encodes in hardware offload.
  */
 class AudioQualityService(
     private val adapterService: AdapterService,
@@ -199,6 +214,26 @@ class AudioQualityService(
 
     override fun onSendQueueReadingsEndedForEveryHeadset() {
         binder?.endSendQueueReadings()
+    }
+
+    /**
+     * Chooses [codecType] for [device], one of the codecs it shares with the phone, or Automatic
+     * for null, while [getQuality] returns a quality for [device]. The A2DP profile checks
+     * [codecType] against the shared codecs, stores the choice, emits the quality with it through
+     * the stored codec status listener, and requests it while [device] is connected. While [device]
+     * is not connected, the shared codecs are those of the last connection.
+     */
+    fun setCodec(device: BluetoothDevice, codecType: BluetoothCodecType?): SetCodecResult {
+        return synchronized(codecStatusLock) {
+            val a2dp =
+                adapterService.a2dpService.getOrNull() ?: return SetCodecResult.NO_CODEC_STATUS
+            val status = readCodecStatus(a2dp, device) ?: return SetCodecResult.NO_CODEC_STATUS
+            when {
+                status.report.codecType == null -> SetCodecResult.NO_CODEC_STATUS
+                a2dp.setChosenCodec(device, codecType) -> SetCodecResult.CHOSEN
+                else -> SetCodecResult.NOT_SHARED
+            }
+        }
     }
 
     /**
@@ -415,6 +450,8 @@ class AudioQualityService(
                 }
             },
             isConnected = status.isConnected,
+            codecs = a2dp.findSharedCodecs(device),
+            chosenCodec = a2dp.getChosenCodec(device),
         )
     }
 

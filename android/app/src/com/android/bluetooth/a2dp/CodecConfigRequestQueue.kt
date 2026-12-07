@@ -22,6 +22,12 @@ internal enum class CodecConfigRequestKind {
     /** The codec priorities that enable or disable the optional codecs. */
     OPTIONAL_CODECS,
 
+    /**
+     * The codec priorities that put the codec chosen for the device on top, or that restore the
+     * default codec priorities.
+     */
+    CHOSEN_CODEC,
+
     /** The codec priorities that switch to or from the low latency codec. */
     LOW_LATENCY_CODEC,
 
@@ -51,7 +57,7 @@ constructor(
 
 /**
  * The request of a device in flight, and the requests waiting for the next codec report of the
- * device, in the order they were made.
+ * device, in the order of the latest request of each kind.
  */
 private class DeviceRequests(var inFlight: CodecConfigRequest) {
     /** Whether the native stack accepted [inFlight], whose codec report then ends it. */
@@ -74,7 +80,7 @@ internal class CodecConfigRequestQueue {
     /**
      * Sends [request] built from [codecStatus], the latest codec status of [device]. Returns
      * WAITING_FOR_REPORT while another request for [device] is in flight. A waiting request of the
-     * same kind is done then, replaced by [request].
+     * same kind is done then, replaced by [request], which waits behind the other waiting requests.
      */
     fun submit(
         device: BluetoothDevice,
@@ -89,7 +95,8 @@ internal class CodecConfigRequestQueue {
                     // In flight before the send, so a report that arrives during the send ends it.
                     requestsByDevice[device] = DeviceRequests(inFlight = request)
                 } else {
-                    replaced = requests.waiting.put(request.kind, request)
+                    replaced = requests.waiting.remove(request.kind)
+                    requests.waiting[request.kind] = request
                 }
                 requests != null
             }

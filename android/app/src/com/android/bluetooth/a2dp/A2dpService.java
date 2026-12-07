@@ -89,6 +89,7 @@ public class A2dpService extends ConnectableProfile {
     private final A2dpNativeInterface mNativeInterface;
     private final A2dpCodecConfig mA2dpCodecConfig;
     private final CodecOffloadChoice mCodecOffloadChoice;
+    private final CodecChoice mCodecChoice;
     private final AudioManager mAudioManager;
     private final ActiveDeviceManager mActiveDeviceManager;
     private final CompanionDeviceManager mCompanionDeviceManager;
@@ -163,6 +164,9 @@ public class A2dpService extends ConnectableProfile {
 
         mA2dpCodecConfig = new A2dpCodecConfig(this, mNativeInterface, mAudioManager);
         registerCodecStatusListener(mA2dpCodecConfig);
+        mCodecChoice = new CodecChoice(storage, mNativeInterface);
+        registerCodecStatusListener(mCodecChoice);
+        registerCodecStatusListener(new ChosenCodecRequester());
         mCodecOffloadChoice =
                 new CodecOffloadChoice(
                         storage,
@@ -736,21 +740,18 @@ public class A2dpService extends ConnectableProfile {
         }
     }
 
+    /**
+     * Gets the codec status of the last connection to the device, with the quality levels of its
+     * codec, or null before the first connection.
+     */
     public @Nullable CodecStatusReport getStoredCodecStatusReport(BluetoothDevice device) {
-        CodecStatusReport report = mNativeInterface.getStoredCodecStatusReport(device);
-        if (report == null) {
-            return null;
-        }
-        BluetoothCodecConfig storedCodec = report.getCodecStatus().getCodecConfig();
-        boolean nextConnectionUsesStoredCodec =
-                getOptionalCodecsEnabled(device) != BluetoothA2dp.OPTIONAL_CODECS_PREF_DISABLED
-                        || (storedCodec != null && storedCodec.isMandatoryCodec());
-        return nextConnectionUsesStoredCodec ? report : null;
+        return mNativeInterface.getStoredCodecStatusReport(device);
     }
 
     /**
-     * Registers a listener that runs with each device whose bond is removed or whose optional
-     * codecs are turned on or off, which changes what {@link #getStoredCodecStatusReport} returns.
+     * Registers a listener that runs with each device whose bond is removed, which changes what
+     * {@link #getStoredCodecStatusReport} returns, and with each device whose chosen codec or
+     * optional codecs change, which changes what {@link #getChosenCodec} returns.
      */
     public void registerStoredCodecStatusListener(Consumer<BluetoothDevice> listener) {
         mStoredCodecStatusListeners.add(requireNonNull(listener));
@@ -875,6 +876,82 @@ public class A2dpService extends ConnectableProfile {
     void onSendQueueReadingFromNative(BluetoothDevice device, @Nullable SendQueueReading reading) {
         mSendQueueReadingListeners.forEach(
                 listener -> listener.onSendQueueReading(device, reading));
+    }
+
+    /**
+     * Gets the codec chosen for the device: the mandatory codec while the optional codecs are off,
+     * or the chosen optional codec, or null for Automatic.
+     */
+    public @Nullable BluetoothCodecType getChosenCodec(BluetoothDevice device) {
+        return mCodecChoice.getChosenCodec(device);
+    }
+
+    /**
+     * Finds the codecs the device shares with the phone, best first: those of its connection once
+     * the codec negotiation finished, and those of the last such connection otherwise, or the codec
+     * of its last connection and the mandatory codec while none are stored.
+     */
+    public List<BluetoothCodecType> findSharedCodecs(BluetoothDevice device) {
+        return mCodecChoice.findSharedCodecs(device, getCodecStatus(device));
+    }
+
+    /**
+     * Chooses {@code codecType} for the device, or Automatic for null. {@code codecType} counts as
+     * the shared codec of {@link #findSharedCodecs} with its codec id. While the device is
+     * connected, it requests the codec priorities that the choice sets.
+     *
+     * @return false when {@code codecType} is not one of the codecs the device shares with the
+     *     phone
+     */
+    public boolean setChosenCodec(BluetoothDevice device, @Nullable BluetoothCodecType codecType) {
+        BluetoothCodecStatus codecStatus = getCodecStatus(device);
+        if (!mCodecChoice.setChosenCodec(device, codecType, codecStatus)) {
+            return false;
+        }
+        storedCodecStatusChanged(device);
+        if (codecStatus != null) {
+            requestChosenCodec(device, codecStatus);
+        }
+        return true;
+    }
+
+    /**
+     * Requests the codec priorities that the codec chosen for the device sets, with the choice
+     * stored when the request is sent.
+     */
+    private void requestChosenCodec(BluetoothDevice device, BluetoothCodecStatus codecStatus) {
+        if (getSupportsOptionalCodecs(device) != BluetoothA2dp.OPTIONAL_CODECS_SUPPORTED) {
+            Log.i(TAG, "requestChosenCodec: No optional codecs");
+            return;
+        }
+        updateLowLatencyAudioSupport(device);
+        CodecConfigRequestResult result =
+                mA2dpCodecConfig.requestChosenCodec(
+                        device, codecStatus, () -> mCodecChoice.getChosenCodec(device));
+        Log.i(TAG, "requestChosenCodec(" + device + "): " + result);
+    }
+
+    /**
+     * Requests the codec chosen for each device on connection and whenever its selectable codecs
+     * change. It is registered right after the codec config, which ends the request that a codec
+     * report answers, so the chosen codec request goes out before the listeners registered later
+     * request anything for the codec that ran before it.
+     */
+    private final class ChosenCodecRequester implements CodecStatusListener {
+        @Override
+        public void onCodecStatusReported(
+                BluetoothDevice device,
+                @Nullable CodecStatusReport previous,
+                CodecStatusReport current) {
+            if (previous == null
+                    || !A2dpStateMachine.sameSelectableCodec(
+                            previous.getCodecStatus(), current.getCodecStatus())) {
+                requestChosenCodec(device, current.getCodecStatus());
+            }
+        }
+
+        @Override
+        public void onDisconnected(BluetoothDevice device) {}
     }
 
     /** Returns the object that stores which codecs are encoded in hardware offload. */
@@ -1021,7 +1098,7 @@ public class A2dpService extends ConnectableProfile {
      */
     public void setOptionalCodecsEnabled(
             BluetoothDevice device, @OptionalCodecsPreferenceStatus int value) {
-        getStorage().setA2dpOptionalCodecsEnabled(device, value);
+        mCodecChoice.setOptionalCodecsEnabled(device, value);
         storedCodecStatusChanged(device);
     }
 
@@ -1420,7 +1497,8 @@ public class A2dpService extends ConnectableProfile {
     }
 
     /**
-     * Update and initiate optional codec status change to native.
+     * Updates whether the device supports optional codecs, and turns them on while no preference is
+     * stored. {@link ChosenCodecRequester} requests the codec priorities of the codec choice.
      *
      * @param device the device to change optional codec status
      */
@@ -1459,17 +1537,10 @@ public class A2dpService extends ConnectableProfile {
                         != (previousSupport == BluetoothA2dp.OPTIONAL_CODECS_SUPPORTED)) {
             setSupportsOptionalCodecs(device, supportsOptional);
         }
-        if (supportsOptional) {
-            int enabled = getOptionalCodecsEnabled(device);
-            switch (enabled) {
-                case BluetoothA2dp.OPTIONAL_CODECS_PREF_ENABLED -> enableOptionalCodecs(device);
-                case BluetoothA2dp.OPTIONAL_CODECS_PREF_DISABLED -> disableOptionalCodecs(device);
-                // OPTIONAL_CODECS_PREF_UNKNOWN Enable optional codec by default.
-                default -> {
-                    setOptionalCodecsEnabled(device, BluetoothA2dp.OPTIONAL_CODECS_PREF_ENABLED);
-                    enableOptionalCodecs(device);
-                }
-            }
+        if (supportsOptional
+                && getOptionalCodecsEnabled(device) == BluetoothA2dp.OPTIONAL_CODECS_PREF_UNKNOWN) {
+            // OPTIONAL_CODECS_PREF_UNKNOWN Enable optional codec by default.
+            setOptionalCodecsEnabled(device, BluetoothA2dp.OPTIONAL_CODECS_PREF_ENABLED);
         }
     }
 

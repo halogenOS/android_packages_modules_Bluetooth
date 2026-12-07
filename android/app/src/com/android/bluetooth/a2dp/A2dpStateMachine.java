@@ -146,6 +146,7 @@ final class A2dpStateMachine extends StateMachine {
             // Broadcast CONNECTION_STATE_CHANGED when A2dpService is turned off while
             // the device is connected
             broadcastConnectionState(STATE_DISCONNECTED, mConnectionState);
+            mA2dpService.deviceDisconnected(mDevice);
         }
         if (mIsPlaying) {
             // Broadcast AUDIO_STATE_CHANGED when A2dpService is turned off while
@@ -782,7 +783,7 @@ final class A2dpStateMachine extends StateMachine {
         };
     }
 
-    private static boolean sameSelectableCodec(
+    static boolean sameSelectableCodec(
             BluetoothCodecStatus prevCodecStatus, BluetoothCodecStatus newCodecStatus) {
         if (prevCodecStatus == null || newCodecStatus == null) {
             return false;

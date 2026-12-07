@@ -147,6 +147,13 @@ internal class AudioQualityBinder(private val context: Context) : IAudioQuality.
         readIfAllowed(source, "getQuality") { service?.getQuality(device) }
 
     @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
+    override fun setCodec(
+        device: BluetoothDevice,
+        codecType: BluetoothCodecType?,
+        source: AttributionSource,
+    ): Int = callIfAllowed(source, "setCodec") { setCodec(device, codecType).toStatusCode() }
+
+    @RequiresPermission(allOf = [BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED])
     override fun setLevel(
         device: BluetoothDevice,
         level: AudioQualityLevel,
@@ -218,6 +225,13 @@ private fun IPcmFormatRequestCallback.reportDone() {
         Log.w(TAG, "The caller of a PCM format request died", e)
     }
 }
+
+private fun SetCodecResult.toStatusCode(): Int =
+    when (this) {
+        SetCodecResult.CHOSEN -> BluetoothStatusCodes.SUCCESS
+        SetCodecResult.NO_CODEC_STATUS -> BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED
+        SetCodecResult.NOT_SHARED -> BluetoothStatusCodes.ERROR_BAD_PARAMETERS
+    }
 
 private fun SetLevelResult.toStatusCode(): Int =
     when (this) {

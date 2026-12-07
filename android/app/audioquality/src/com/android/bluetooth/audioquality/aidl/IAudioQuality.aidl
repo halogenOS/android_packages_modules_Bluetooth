@@ -18,11 +18,12 @@ import com.android.bluetooth.audioquality.aidl.ISendQueueFlow;
 import com.android.bluetooth.audioquality.aidl.LdacBitrate;
 
 /**
- * Lists and sets the audio quality levels of the A2DP codec a headset uses, and the LDAC bitrate
- * for a headset. The Bluetooth stack stores the level set for each headset and codec, and the LDAC
- * bitrate for each headset, and sets them again on every connection. It also sets which codecs the
- * phone encodes in hardware offload, for every headset, and reports the LDAC bitrate the phone
- * encodes at and how full the send queue for a headset is.
+ * Lists and sets the A2DP codec a headset uses, the audio quality levels of that codec, and the
+ * LDAC bitrate for a headset. The Bluetooth stack stores the codec chosen for each headset, the
+ * level set for each headset and codec, and the LDAC bitrate for each headset, and sets them again
+ * on every connection. It also sets which codecs the phone encodes in hardware offload, for every
+ * headset, and reports the LDAC bitrate the phone encodes at and how full the send queue for a
+ * headset is.
  *
  * Callers granted BLUETOOTH_PRIVILEGED get it through AudioQualityServiceBinding, which binds the
  * service of the Bluetooth app with the name of this interface as action. Each method has a
@@ -33,15 +34,35 @@ import com.android.bluetooth.audioquality.aidl.LdacBitrate;
 interface IAudioQuality {
     /**
      * Gets the audio quality for the A2DP codec that device uses. While device is not connected,
-     * the quality comes from the codec used at the last connection, with isConnected false. The
+     * the quality comes from the codec used at the last connection, with isConnected false, also
+     * when the next connection plays another codec, such as after a codec choice made since. The
      * native stack builds it from the values it stored at that connection. Returns null when device
      * has neither. That is the case before the first connection with this Bluetooth stack, after
-     * the user forgets device, while the optional codecs are off for device and the last
-     * connection used another codec than SBC, when Bluetooth is off, and when the Bluetooth stack
-     * does not allow the caller.
+     * the user forgets device, when Bluetooth is off, and when the Bluetooth stack does not allow
+     * the caller.
      */
     @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
     @nullable AudioQuality getQuality(in BluetoothDevice device, in AttributionSource attributionSource);
+
+    /**
+     * Chooses codecType for device, one of AudioQuality.codecs that getQuality returns for device,
+     * or Automatic for null, which plays the best of those codecs. The Bluetooth stack stores the
+     * choice for the headset. On every connection the headset plays the chosen codec while it
+     * offers that codec, and the best shared codec otherwise, and the choice stays stored. Choosing
+     * SBC turns the optional codecs off for device, and Automatic or another codec turns them on.
+     * The level and the LDAC bitrate stored for the headset apply to the codec it plays. Flows emit
+     * the quality with the new chosenCodec at once, and with the new codecType once the native
+     * stack switches codec.
+     *
+     * Returns SUCCESS once the choice is stored. While device is connected, the Bluetooth stack
+     * requests the codec at once, or after the codec negotiation of a new connection ends. Returns
+     * ERROR_BAD_PARAMETERS when codecType is not one of AudioQuality.codecs,
+     * ERROR_PROFILE_NOT_CONNECTED when getQuality returns null for device, and
+     * ERROR_BLUETOOTH_NOT_ENABLED while Bluetooth is off. While device is not connected, the codecs
+     * are those of the last connection.
+     */
+    @JavaPassthrough(annotation="@android.annotation.RequiresPermission(allOf={android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_PRIVILEGED})")
+    int setCodec(in BluetoothDevice device, in @nullable BluetoothCodecType codecType, in AttributionSource attributionSource);
 
     /**
      * Sets device to level, one of the levels getQuality returns for device, on the codec in use
