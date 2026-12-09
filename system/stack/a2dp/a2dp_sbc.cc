@@ -113,7 +113,8 @@ static const tA2DP_ENCODER_INTERFACE a2dp_encoder_interface_sbc = {
         a2dp_sbc_get_encoder_interval_ms,
         a2dp_sbc_get_effective_frame_size,
         a2dp_sbc_send_frames,
-        nullptr  // set_transmit_queue_length
+        nullptr,  // set_transmit_queue_length
+        nullptr   // count_send_queue_tick
 };
 
 static const tA2DP_DECODER_INTERFACE a2dp_decoder_interface_sbc = {

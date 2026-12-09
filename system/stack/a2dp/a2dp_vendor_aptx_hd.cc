@@ -93,7 +93,8 @@ static const tA2DP_ENCODER_INTERFACE a2dp_encoder_interface_aptx_hd = {
         a2dp_vendor_aptx_hd_get_encoder_interval_ms,
         a2dp_vendor_aptx_hd_get_effective_frame_size,
         a2dp_vendor_aptx_hd_send_frames,
-        nullptr  // set_transmit_queue_length
+        nullptr,  // set_transmit_queue_length
+        nullptr   // count_send_queue_tick
 };
 
 // Builds the aptX-HD Media Codec Capabilities byte sequence beginning from the

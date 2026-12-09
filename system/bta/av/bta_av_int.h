@@ -39,6 +39,7 @@
 #include "macros.h"
 #include "osi/include/list.h"
 #include "stack/include/a2dp_constants.h"
+#include "stack/include/a2dp_send_queue_tick.h"
 #include "stack/include/avct_api.h"
 #include "stack/include/avdt_api.h"
 #include "stack/include/bt_hdr.h"
@@ -146,7 +147,7 @@ enum {
 
 /* check number of buffers queued at L2CAP when this amount of buffers are
  * queued to L2CAP */
-#define BTA_AV_QUEUE_DATA_CHK_NUM L2CAP_HIGH_PRI_MIN_XMIT_QUOTA
+#define BTA_AV_QUEUE_DATA_CHK_NUM kMediaLinkHoldPackets
 
 /* the number of ACL links with AVDT */
 #define BTA_AV_NUM_LINKS AVDT_NUM_LINKS

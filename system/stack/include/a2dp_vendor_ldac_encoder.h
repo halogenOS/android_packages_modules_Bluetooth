@@ -27,6 +27,7 @@
 #include <optional>
 
 #include "stack/include/a2dp_codec_api.h"
+#include "stack/include/a2dp_send_queue_tick.h"
 
 // Loads the A2DP LDAC encoder.
 // Return true on success, otherwise false.
@@ -88,7 +89,9 @@ void a2dp_vendor_ldac_encoder_set_bitrate(const A2dpCodecConfig* a2dp_codec_conf
 std::optional<btav_a2dp_ldac_encoder_reading_t> a2dp_vendor_ldac_encoder_reading(
         const A2dpCodecConfig* a2dp_codec_config);
 
-// Set transmit queue length for the A2DP LDAC ABR(Adaptive Bit Rate) mechanism.
-void a2dp_vendor_ldac_set_transmit_queue_length(size_t transmit_queue_length);
+// Hands the state of the send queue at an encoder tick to LDAC ABR (adaptive bit rate), which picks
+// the frame length of the next packets from it. Does nothing unless the encoder runs at an adaptive
+// bit rate.
+void a2dp_vendor_ldac_count_send_queue_tick(const A2dpSendQueueTick& tick);
 
 #endif  // A2DP_VENDOR_LDAC_ENCODER_H

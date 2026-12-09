@@ -706,6 +706,7 @@ BT_HDR* BtaAvCo::GetNextSourceDataPacket(const uint8_t* p_codec_info, uint32_t* 
 
   if (p_buf->offset < 4) {
     osi_free(p_buf);
+    btif_a2dp_source_count_taken_packet_drop();
     log::error("No space for timestamp in packet, dropped");
     return nullptr;
   }
@@ -721,6 +722,7 @@ BT_HDR* BtaAvCo::GetNextSourceDataPacket(const uint8_t* p_codec_info, uint32_t* 
       !A2DP_BuildCodecHeader(p_codec_info, p_buf, p_buf->layer_specific)) {
     log::error("unsupported codec type ({})", A2DP_GetCodecType(p_codec_info));
     osi_free(p_buf);
+    btif_a2dp_source_count_taken_packet_drop();
     return nullptr;
   }
 

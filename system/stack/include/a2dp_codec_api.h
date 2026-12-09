@@ -36,6 +36,7 @@
 
 #include "stack/include/a2dp_api.h"
 #include "stack/include/a2dp_constants.h"
+#include "stack/include/a2dp_send_queue_tick.h"
 #include "stack/include/avdt_api.h"
 #include "stack/include/bt_hdr.h"
 
@@ -571,6 +572,10 @@ typedef struct {
 
   // Set transmit queue length for the A2DP encoder.
   void (*set_transmit_queue_length)(size_t transmit_queue_length);
+
+  // Hands the state of the send queue at an encoder tick to the encoder, before |send_frames| of the
+  // same tick.
+  void (*count_send_queue_tick)(const A2dpSendQueueTick& tick);
 } tA2DP_ENCODER_INTERFACE;
 
 // Prototype for a callback to receive decoded audio data from a

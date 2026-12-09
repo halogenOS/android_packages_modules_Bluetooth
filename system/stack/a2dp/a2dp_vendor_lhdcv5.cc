@@ -269,6 +269,7 @@ static const tA2DP_ENCODER_INTERFACE a2dp_encoder_interface_lhdcv5 = {
         a2dp_vendor_lhdcv5_get_effective_frame_size,
         a2dp_vendor_lhdcv5_send_frames,
         a2dp_vendor_lhdcv5_set_transmit_queue_length,
+        nullptr,  // count_send_queue_tick
 };
 
 UNUSED_ATTR static tA2DP_STATUS A2DP_CodecInfoMatchesCapabilityLhdcV5(const tA2DP_LHDCV5_CIE* p_cap,

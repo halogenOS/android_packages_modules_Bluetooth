@@ -22,7 +22,10 @@
 #include <stdio.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <format>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -33,6 +36,7 @@
 #include "hardware/bt_av.h"
 #include "ldacBT.h"
 #include "stack/include/a2dp_codec_api.h"
+#include "stack/include/a2dp_send_queue_tick.h"
 #include "stack/include/a2dp_vendor_ldac_constants.h"
 #include "stack/include/avdt_api.h"
 
@@ -41,7 +45,7 @@
 #endif
 #include <bluetooth/log.h>
 #include <inttypes.h>
-#include <ldacBT_abr.h>
+#include <ldacBT_replay_abr.h>
 #include <string.h>
 
 #include "common/time_util.h"
@@ -65,6 +69,13 @@
 // A2DP LDAC encoder interval in milliseconds
 #define A2DP_LDAC_ENCODER_INTERVAL_MS 20
 #define A2DP_LDAC_MEDIA_BYTES_PER_FRAME 128
+
+// Product choice: LDAC ABR remembers 500 ms of clean link, or 500 ms of busy link, so it climbs back
+// to a higher bitrate no sooner than half a second after the link last needed a lower one.
+constexpr std::chrono::milliseconds kLdacAbrMemory{500};
+constexpr int64_t kLdacAbrWindowTicks =
+        kLdacAbrMemory / std::chrono::milliseconds(A2DP_LDAC_ENCODER_INTERVAL_MS);
+static_assert(kLdacAbrWindowTicks >= 1 && kLdacAbrWindowTicks <= LDAC_REPLAY_ABR_WINDOW_TICKS_MAX);
 
 // offset
 #define A2DP_LDAC_OFFSET (AVDT_MEDIA_OFFSET + A2DP_LDAC_MPL_HDR_LEN)
@@ -106,7 +117,6 @@ typedef struct {
   a2dp_source_read_callback_t read_callback;
   a2dp_source_enqueue_callback_t enqueue_callback;
   uint16_t TxAaMtuSize;
-  size_t TxQueueLength;
 
   bool use_SCMS_T;
   tA2DP_ENCODER_INIT_PEER_PARAMS peer_params;
@@ -116,10 +126,8 @@ typedef struct {
   bool has_ldac_handle;  // True if ldac_handle is valid
   int bitrate_kbps;      // Of the last packet, 0 before the first
 
-  HANDLE_LDAC_ABR ldac_abr_handle;
-  bool has_ldac_abr_handle;
-  int last_ldac_abr_frame_bytes;
-  size_t ldac_abr_adjustments;
+  HANDLE_LDAC_REPLAY_ABR ldac_abr_handle;
+  int last_ldac_abr_error;  // Of the last tick, 0 when LDAC ABR picked a frame length
 
   tA2DP_FEEDING_PARAMS feeding_params;
   tA2DP_LDAC_ENCODER_PARAMS ldac_encoder_params;
@@ -129,6 +137,16 @@ typedef struct {
 } tA2DP_LDAC_ENCODER_CB;
 
 static tA2DP_LDAC_ENCODER_CB a2dp_ldac_encoder_cb;
+
+// What the thread that encodes changes and dumpsys reads from its own thread.
+struct LdacEncoderDumpState {
+  std::atomic<bool> has_ldac_abr_handle{false};  // True if ldac_abr_handle is valid
+  std::atomic<int> last_ldac_abr_frame_bytes{-1};
+  std::atomic<size_t> ldac_abr_adjustments{0};
+  std::atomic<int> frame_bytes{-1};  // Of the last packet, -1 before the first
+};
+
+static LdacEncoderDumpState dump_state;
 
 // What the thread that encodes shares with the codec configs, which run on other threads.
 struct LdacEncoderSharedState {
@@ -153,6 +171,7 @@ static bool a2dp_ldac_read_feeding(uint8_t* read_buffer, uint32_t* bytes_read);
 static uint16_t adjust_effective_mtu(uint16_t peer_mtu);
 static std::optional<int> a2dp_ldac_max_frame_bytes_of_link(uint16_t peer_mtu);
 static void a2dp_ldac_apply_bitrate(const btav_a2dp_ldac_bitrate_t& bitrate);
+static void a2dp_ldac_free_abr_handle();
 
 bool A2DP_VendorLoadEncoderLdac(void) {
   // Nothing to do - the library is statically linked
@@ -176,10 +195,6 @@ void a2dp_vendor_ldac_encoder_init(const tA2DP_ENCODER_INIT_PEER_PARAMS* p_peer_
   a2dp_ldac_encoder_cb.enqueue_callback = enqueue_callback;
   a2dp_ldac_encoder_cb.peer_params = *p_peer_params;
   a2dp_ldac_encoder_cb.timestamp = 0;
-  a2dp_ldac_encoder_cb.ldac_abr_handle = NULL;
-  a2dp_ldac_encoder_cb.has_ldac_abr_handle = false;
-  a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes = -1;
-  a2dp_ldac_encoder_cb.ldac_abr_adjustments = 0;
 
   a2dp_ldac_encoder_cb.use_SCMS_T = false;
 
@@ -308,38 +323,38 @@ struct LdacBitrateApplier {
                                           .max_frame_bytes = fitToLink(set_range.max_frame_bytes)};
     log::info("adaptive from {} to {} bytes per frame", range.min_frame_bytes,
               range.max_frame_bytes);
-    if (a2dp_ldac_encoder_cb.has_ldac_abr_handle) {
-      if (ldac_ABR_set_frmlen_range(a2dp_ldac_encoder_cb.ldac_abr_handle, range.min_frame_bytes,
-                                    range.max_frame_bytes) != 0) {
+    if (dump_state.has_ldac_abr_handle.load(std::memory_order_relaxed)) {
+      if (ldac_replay_ABR_set_frmlen_range(a2dp_ldac_encoder_cb.ldac_abr_handle,
+                                           range.min_frame_bytes, range.max_frame_bytes) != 0) {
         log::error("LDAC ABR rejects the frame range, so Adaptive uses the previous range");
+        return;
       }
+      a2dp_ldac_encoder_cb.last_ldac_abr_error = 0;
       return;
     }
-    HANDLE_LDAC_ABR ldac_abr_handle = ldac_ABR_get_handle();
+    HANDLE_LDAC_REPLAY_ABR ldac_abr_handle = ldac_replay_ABR_get_handle();
     if (ldac_abr_handle == NULL) {
       log::error("cannot get an LDAC ABR handle, so the frame length is unchanged");
       return;
     }
-    if (ldac_ABR_Init(ldac_abr_handle, A2DP_LDAC_ENCODER_INTERVAL_MS, range.min_frame_bytes,
-                      range.max_frame_bytes) != 0) {
+    if (ldac_replay_ABR_init(ldac_abr_handle, static_cast<unsigned int>(kLdacAbrWindowTicks),
+                             kMediaLinkHoldPackets, range.min_frame_bytes,
+                             range.max_frame_bytes) != 0) {
       log::error("LDAC ABR rejects the frame range, so the frame length is unchanged");
-      ldac_ABR_free_handle(ldac_abr_handle);
+      ldac_replay_ABR_free_handle(ldac_abr_handle);
       return;
     }
     a2dp_ldac_encoder_cb.ldac_abr_handle = ldac_abr_handle;
-    a2dp_ldac_encoder_cb.has_ldac_abr_handle = true;
-    a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes = -1;
-    a2dp_ldac_encoder_cb.ldac_abr_adjustments = 0;
+    a2dp_ldac_encoder_cb.last_ldac_abr_error = 0;
+    dump_state.last_ldac_abr_frame_bytes.store(-1, std::memory_order_relaxed);
+    dump_state.ldac_abr_adjustments.store(0, std::memory_order_relaxed);
+    dump_state.has_ldac_abr_handle.store(true, std::memory_order_relaxed);
   }
 
   void operator()(const btav_a2dp_ldac_fixed_bitrate_t& fixed) const {
     int frame_bytes = fixed.frame_bytes[rate_family];
     log::info("fixed at {} bytes per frame", frame_bytes);
-    if (a2dp_ldac_encoder_cb.has_ldac_abr_handle) {
-      ldac_ABR_free_handle(a2dp_ldac_encoder_cb.ldac_abr_handle);
-      a2dp_ldac_encoder_cb.ldac_abr_handle = NULL;
-      a2dp_ldac_encoder_cb.has_ldac_abr_handle = false;
-    }
+    a2dp_ldac_free_abr_handle();
     if (ldacBT_set_frmlen(a2dp_ldac_encoder_cb.ldac_handle, frame_bytes) != 0) {
       log::error("cannot set the LDAC frame length: error_code = 0x{:x}",
                  ldacBT_get_error_code(a2dp_ldac_encoder_cb.ldac_handle));
@@ -366,10 +381,18 @@ static void a2dp_ldac_apply_pending_bitrate() {
   }
 }
 
-void a2dp_vendor_ldac_encoder_cleanup(void) {
-  if (a2dp_ldac_encoder_cb.has_ldac_abr_handle) {
-    ldac_ABR_free_handle(a2dp_ldac_encoder_cb.ldac_abr_handle);
+// Frees the LDAC ABR handle, if any, so the encoder runs without adaptive bit rate.
+static void a2dp_ldac_free_abr_handle() {
+  if (dump_state.has_ldac_abr_handle.load(std::memory_order_relaxed)) {
+    dump_state.has_ldac_abr_handle.store(false, std::memory_order_relaxed);
+    ldac_replay_ABR_free_handle(a2dp_ldac_encoder_cb.ldac_abr_handle);
+    a2dp_ldac_encoder_cb.ldac_abr_handle = NULL;
   }
+}
+
+void a2dp_vendor_ldac_encoder_cleanup(void) {
+  a2dp_ldac_free_abr_handle();
+  dump_state.frame_bytes.store(-1, std::memory_order_relaxed);
   if (a2dp_ldac_encoder_cb.has_ldac_handle) {
     ldacBT_free_handle(a2dp_ldac_encoder_cb.ldac_handle);
   }
@@ -473,6 +496,8 @@ std::optional<btav_a2dp_ldac_encoder_reading_t> a2dp_vendor_ldac_encoder_reading
 // Records the bitrate for the last packet the encoder made, and reports it when it differs from the
 // one before.
 static void a2dp_ldac_record_bitrate() {
+  dump_state.frame_bytes.store(ldacBT_get_frmlen(a2dp_ldac_encoder_cb.ldac_handle),
+                               std::memory_order_relaxed);
   int kbps = ldacBT_get_bitrate(a2dp_ldac_encoder_cb.ldac_handle);
   if (kbps == a2dp_ldac_encoder_cb.bitrate_kbps) {
     return;
@@ -505,6 +530,12 @@ void a2dp_vendor_ldac_feeding_reset(void) {
           1000;
 
   log::info("PCM bytes per tick {}", a2dp_ldac_encoder_cb.ldac_feeding_state.bytes_per_tick);
+
+  // The ticks before the stream paused tell nothing about the link after it.
+  if (dump_state.has_ldac_abr_handle.load(std::memory_order_relaxed)) {
+    int result = ldac_replay_ABR_reset(a2dp_ldac_encoder_cb.ldac_abr_handle);
+    log::assert_that(result == 0, "assert failed: LDAC ABR resets a valid handle");
+  }
 }
 
 void a2dp_vendor_ldac_feeding_flush(void) {
@@ -527,22 +558,57 @@ void a2dp_vendor_ldac_send_frames(uint64_t timestamp_us) {
 
   a2dp_ldac_apply_pending_bitrate();
   for (uint8_t counter = 0; counter < nb_iterations; counter++) {
-    if (a2dp_ldac_encoder_cb.has_ldac_abr_handle) {
-      int flag_enable = 1;
-      int prev_frame_bytes = a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes;
-      a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes =
-              ldac_ABR_Proc(a2dp_ldac_encoder_cb.ldac_handle, a2dp_ldac_encoder_cb.ldac_abr_handle,
-                            a2dp_ldac_encoder_cb.TxQueueLength, flag_enable);
-      if (prev_frame_bytes != a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes) {
-        a2dp_ldac_encoder_cb.ldac_abr_adjustments++;
-      }
-#ifdef __ANDROID__
-      ATRACE_INT("LDAC ABR frame length", a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes);
-#endif
-    }
     // Transcode frame and enqueue
     a2dp_ldac_encode_frames(nb_frame);
   }
+}
+
+// Describes |error|, a failure returned by ldac_replay_ABR_proc().
+static std::string a2dp_ldac_abr_error_text(int error) {
+  switch (error) {
+    case LDAC_REPLAY_ABR_E_ARGUMENT:
+      return "the handles or the tick are invalid";
+    case LDAC_REPLAY_ABR_E_ENCODER:
+      return std::format("the encoder failed with error_code = 0x{:x}",
+                         ldacBT_get_error_code(a2dp_ldac_encoder_cb.ldac_handle));
+    case LDAC_REPLAY_ABR_E_NO_RUNG:
+      return "no frame length of the encoder lies in the adaptive range";
+    default:
+      return std::format("unknown error {}", error);
+  }
+}
+
+void a2dp_vendor_ldac_count_send_queue_tick(const A2dpSendQueueTick& tick) {
+  a2dp_ldac_apply_pending_bitrate();
+  if (!dump_state.has_ldac_abr_handle.load(std::memory_order_relaxed)) {
+    return;
+  }
+  const LDAC_REPLAY_ABR_TICK abr_tick = {.queue_packets = tick.queue_packets,
+                                         .sent_packets = tick.sent_packets,
+                                         .link_holds = tick.link_holds,
+                                         .queue_overflows = tick.queue_overflows,
+                                         .data_path_drops = tick.data_path_drops,
+                                         .frames = tick.frames,
+                                         .queue_limit_packets = tick.queue_limit_packets};
+  int frame_bytes =
+          ldac_replay_ABR_proc(a2dp_ldac_encoder_cb.ldac_handle,
+                               a2dp_ldac_encoder_cb.ldac_abr_handle, &abr_tick, /*flagEnable=*/1);
+  if (frame_bytes < 0) {
+    if (frame_bytes != a2dp_ldac_encoder_cb.last_ldac_abr_error) {
+      log::error("LDAC ABR cannot pick a frame length, so the frame length is unchanged: {}",
+                 a2dp_ldac_abr_error_text(frame_bytes));
+    }
+    a2dp_ldac_encoder_cb.last_ldac_abr_error = frame_bytes;
+    return;
+  }
+  a2dp_ldac_encoder_cb.last_ldac_abr_error = 0;
+  if (frame_bytes != dump_state.last_ldac_abr_frame_bytes.load(std::memory_order_relaxed)) {
+    dump_state.last_ldac_abr_frame_bytes.store(frame_bytes, std::memory_order_relaxed);
+    dump_state.ldac_abr_adjustments.fetch_add(1, std::memory_order_relaxed);
+  }
+#ifdef __ANDROID__
+  ATRACE_INT("LDAC ABR frame length", frame_bytes);
+#endif
 }
 
 // Obtains the number of frames to send and number of iterations
@@ -727,28 +793,29 @@ static uint16_t adjust_effective_mtu(uint16_t peer_mtu) {
   return mtu_size;
 }
 
-void a2dp_vendor_ldac_set_transmit_queue_length(size_t transmit_queue_length) {
-  a2dp_ldac_encoder_cb.TxQueueLength = transmit_queue_length;
-}
-
 void A2dpCodecConfigLdacSource::debug_codec_dump(int fd) {
   a2dp_ldac_encoder_stats_t* stats = &a2dp_ldac_encoder_cb.stats;
 
   A2dpCodecConfig::debug_codec_dump(fd);
 
   dprintf(fd, "  LDAC frame length (bytes)                               : %d\n",
-          ldacBT_get_frmlen(a2dp_ldac_encoder_cb.ldac_handle));
+          dump_state.frame_bytes.load(std::memory_order_relaxed));
 
-  dprintf(fd, "  LDAC transmission bitrate (Kbps)                        : %d\n",
-          ldacBT_get_bitrate(a2dp_ldac_encoder_cb.ldac_handle));
+  std::optional<btav_a2dp_ldac_encoder_reading_t> reading;
+  {
+    std::lock_guard<std::mutex> lock(shared_state_mutex);
+    reading = shared_state.reading;
+  }
+  if (reading) {
+    dprintf(fd, "  LDAC transmission bitrate (Kbps)                        : %d\n",
+            reading->bitrate.bits_per_second / 1000);
+  }
 
-  dprintf(fd, "  LDAC saved transmit queue length                        : %zu\n",
-          a2dp_ldac_encoder_cb.TxQueueLength);
-  if (a2dp_ldac_encoder_cb.has_ldac_abr_handle) {
+  if (dump_state.has_ldac_abr_handle.load(std::memory_order_relaxed)) {
     dprintf(fd, "  LDAC adaptive bit rate frame length (bytes)             : %d\n",
-            a2dp_ldac_encoder_cb.last_ldac_abr_frame_bytes);
+            dump_state.last_ldac_abr_frame_bytes.load(std::memory_order_relaxed));
     dprintf(fd, "  LDAC adaptive bit rate adjustments                      : %zu\n",
-            a2dp_ldac_encoder_cb.ldac_abr_adjustments);
+            dump_state.ldac_abr_adjustments.load(std::memory_order_relaxed));
   }
   dprintf(fd, "  Encoder interval (ms): %" PRIu64 "\n", a2dp_vendor_ldac_get_encoder_interval_ms());
   dprintf(fd, "  Effective MTU: %d\n", a2dp_vendor_ldac_get_effective_frame_size());
